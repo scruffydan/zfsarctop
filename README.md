@@ -1,94 +1,69 @@
 # ZFS ARC Top
 
-`zatop` is a read-only terminal monitor for FreeBSD OpenZFS. See how often RAM and SSD
-cache serve reads, how much memory L2ARC-only headers use, and how much data
-ZFS recovered from persistent cache after a reboot.
+`zatop` is a read-only terminal monitor for OpenZFS on FreeBSD. It shows how
+often reads hit the RAM cache (ARC) or SSD cache (L2ARC), how much memory
+L2ARC-only headers use, and how much cache ZFS restored after a reboot.
 
-The dashboard refreshes every two seconds. This example uses synthetic data.
+[Download for FreeBSD/amd64](https://github.com/scruffydan/zfsarctop/releases/latest) ·
+[Install](#install-on-freebsd) · [Controls](#controls-and-options) ·
+[Build from source](#build-from-source)
 
-```text
-zatop  12:00:00                                                     FreeBSD 15.2
-tank ONLINE
---------------------------------------------------------------------------------
-ARC / RAM                                 L2ARC / SSD
-[#####################.......]   75.0%    [##############..............]   50.0%
-Size                         12.00 GiB    Size                         64.00 GiB
-Target                       16.00 GiB    Capacity                    128.00 GiB
-Hit rate                        98.50%    Hit rate                        25.00%
-Hits / misses           98.50k / 1.50k    Hits / misses              600 / 1.80k
-Compression                      1.50x    Compression                      1.50x
-Logical size                 15.00 GiB    Logical size                 96.00 GiB
-Demand data hits                94.00%    L2-only headers              48.00 MiB
---------------------------------------------------------------------------------
-L2ARC I/O   2s intervals                             Current                Peak
-            █▂         ▅▂
-Read       ▄██▄       ▄██▁     ▁                  1.00 MiB/s          8.00 MiB/s
-         ▃▆████▆▃   ▃▆████▃   ▃█▆▃  ▃
-
-               █▅
-Write    ▁  ▄▇▄██▇▁       ▁                       2.00 MiB/s          8.00 MiB/s
-       ▃▆█▆▆███████▆▃ ▃ ▃▆█▃   ▆▃▆▃ ▆
-nvme0  31.9 C   Wear 2%   Spare 100%   Media errors 0
---------------------------------------------------------------------------------
-Space pause   R rebuild stats   Q quit
-```
+![Sample zatop dashboard with ARC and L2ARC usage, hit rates, and color graphs of read and write throughput](docs/zatop.png)
 
 ## Install on FreeBSD
 
-The live dashboard has been tested on FreeBSD 15.2 with OpenZFS. Run
-privileged commands as root or with your usual privilege tool.
+The prebuilt binary runs on FreeBSD/amd64 with OpenZFS. The live dashboard
+has been tested on FreeBSD 15.2. Check that `uname -m` prints `amd64`.
+You don't need Go or root access to try it.
 
-### Download the amd64 binary
+### Download and verify
 
-Download `zatop-freebsd-amd64.tar.gz` and `SHA256SUMS` from the
-[latest release](https://github.com/scruffydan/zfsarctop/releases/latest).
-Save both files in a new directory. From that directory, verify the archive,
-extract it and print a single report. You don't need Go for this method.
+Run these commands in a Bourne-compatible shell such as `sh` or `zsh`.
+They create a new directory under your home directory, download the latest
+stable release, check the SHA-256 checksum and print a single report.
 
 ```sh
+base=https://github.com/scruffydan/zfsarctop/releases/latest/download
+work=$(mktemp -d "$HOME/zatop.XXXXXXXX") &&
+cd "$work" &&
+fetch -o zatop-freebsd-amd64.tar.gz "$base/zatop-freebsd-amd64.tar.gz" &&
+fetch -o SHA256SUMS "$base/SHA256SUMS" &&
 sha256sum -c SHA256SUMS &&
 tar -xzf zatop-freebsd-amd64.tar.gz &&
 ./zatop -1
 ```
 
-To install the verified binary and manual, run these commands from the
-extraction directory.
+Look for `zatop-freebsd-amd64.tar.gz: OK` and the report. If the check fails,
+stop and download both files from the same release. To try the live dashboard,
+run `./zatop` and press **Q** to quit.
+
+Choose one installation method below from the directory containing the
+verified executable.
+
+### Install for your account
+
+```sh
+mkdir -p "$HOME/bin"
+install -m 0555 zatop "$HOME/bin/zatop"
+"$HOME/bin/zatop"
+```
+
+If `$HOME/bin` is on your `PATH`, you can run `zatop` from any directory.
+
+### Install system-wide
+
+Run the install commands as root or with your usual privilege tool.
 
 ```sh
 sudo install -d /usr/local/bin /usr/local/share/man/man1
 sudo install -m 0555 zatop /usr/local/bin/zatop
 sudo install -m 0444 zatop.1 /usr/local/share/man/man1/zatop.1
-zatop
-```
-
-### Build from source
-
-Build with Go 1.22 or newer and FreeBSD make. The executable uses base system
-commands and has no third-party Go dependencies.
-
-```sh
-sudo pkg install go git
-git clone https://github.com/scruffydan/zfsarctop.git
-cd zfsarctop
-make
-make test
-./zatop -1
-```
-
-The last command prints a single report. Check the pool names and cache
-sizes against `zpool status` and `zpool iostat -v`. Then install the program
-and manual under `/usr/local`.
-
-```sh
-sudo make install
-zatop
 man 1 zatop
 ```
 
-For a user-only install, run `make install PREFIX="$HOME/.local"` instead.
-Start it with `~/.local/bin/zatop`.
-
 ## Controls and options
+
+Run `zatop` in a UTF-8 terminal. The dashboard refreshes every two seconds.
 
 | Key | Action |
 | --- | --- |
@@ -119,7 +94,7 @@ continues without those readings. The program never invokes sudo.
 - The cyan **Read** and yellow **Write** graphs show L2ARC traffic. The
   newest interval is on the right. Blank spaces mark idle intervals. Each graph
   uses three rows and shrinks to two or one in shorter terminals. Taller bars
-  indicate higher rates. Use a UTF-8 terminal for the graphs.
+  indicate higher rates.
 - **Current** is the rate since the previous sample. Each graph scales to
   its own **Peak** over the last 30 intervals (about a minute by default).
   Narrow windows hide older bars without changing the peak. A dash means
@@ -129,16 +104,34 @@ continues without those readings. The program never invokes sudo.
 
 ## Update or uninstall
 
-From the checkout, use the same prefix you installed with.
+For a binary update, quit `zatop`, [download and verify](#download-and-verify)
+the new release, then repeat the installation method you used above.
+
+To uninstall a user copy, remove `$HOME/bin/zatop`. For a system-wide binary
+install, remove `/usr/local/bin/zatop` and `/usr/local/share/man/man1/zatop.1`.
+
+## Build from source
+
+Build with Go 1.22 or newer and FreeBSD make. The executable uses base system
+commands and has no third-party Go dependencies.
 
 ```sh
-git pull --ff-only
-make
+sudo pkg install go git
+git clone https://github.com/scruffydan/zfsarctop.git
+cd zfsarctop
 make test
+make
+./zatop -1
 sudo make install
 ```
 
-To remove the installed program and manual, run `sudo make uninstall`.
+For a user-only install, replace `sudo make install` with
+`make install PREFIX="$HOME/.local"`. Start it with `~/.local/bin/zatop`.
+
+To update a source installation, run `git pull --ff-only`, `make test`, `make`
+and the same install command from the checkout. To uninstall, run
+`sudo make uninstall` or `make uninstall PREFIX="$HOME/.local"`, matching your
+original installation.
 
 ## Development
 
@@ -152,7 +145,7 @@ GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 make
 make install DESTDIR="$PWD/stage" PREFIX=/usr/local
 ```
 
-## Preparing a download
+### Preparing a download
 
 The **FreeBSD downloads** workflow runs tests and builds a FreeBSD/amd64
 archive. A manual run produces a workflow artifact called `freebsd-amd64`.
