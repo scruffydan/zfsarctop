@@ -15,7 +15,11 @@ char *
 command(char *const argv[])
 {
 	int fds[2];
-	if (interrupted() || pipe(fds) == -1)
+	if (interrupted()) {
+		errno = EINTR;
+		return NULL;
+	}
+	if (pipe(fds) == -1)
 		return NULL;
 	pid_t pid = fork();
 	if (pid == 0) {
@@ -37,7 +41,7 @@ command(char *const argv[])
 		sigprocmask(SIG_SETMASK, &empty, NULL);
 		char *env[] = {"LC_ALL=C", "PATH=/sbin:/usr/sbin:/bin:/usr/bin", NULL};
 		execve(argv[0], argv, env);
-		_exit(127);
+		_exit(errno == ENOENT ? 127 : 126);
 	}
 	close(fds[1]);
 	if (pid < 0) {
@@ -68,7 +72,11 @@ command(char *const argv[])
 	} while (result == -1 && errno == EINTR);
 	if (!ok || result == -1 || !WIFEXITED(status) || WEXITSTATUS(status)) {
 		free(text);
-		if (result > 0 && WIFEXITED(status)) {
+		if (interrupted())
+			errno = EINTR;
+		else if (result > 0 && !WIFEXITED(status))
+			errno = EIO;
+		else if (result > 0) {
 			switch (WEXITSTATUS(status)) {
 			case 124: errno = ETIMEDOUT; break;
 			case 126: errno = EACCES; break;

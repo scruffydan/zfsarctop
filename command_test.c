@@ -2,6 +2,7 @@
 #include "zatop.h"
 
 #include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,8 @@ main(int argc, char **argv)
 		// A tty-generated Ctrl-Z must not stop the probe alongside zatop.
 		if (getpgrp() != getpid())
 			return 1;
+		if (!strcmp(argv[1], "signal"))
+			raise(SIGTERM);
 		fputs("diagnostic", stderr);
 		fputs("probe", stdout);
 		return !strcmp(argv[1], "timeout") ? 124 : 0;
@@ -34,6 +37,13 @@ main(int argc, char **argv)
 	out = command((char *[]){argv[0], "timeout", NULL});
 	if (out || errno != ETIMEDOUT) {
 		fprintf(stderr, "timed-out probe returned partial data or wrong error\n");
+		free(out);
+		return 1;
+	}
+	errno = EACCES;
+	out = command((char *[]){argv[0], "signal", NULL});
+	if (out || errno != EIO) {
+		fprintf(stderr, "signal-killed probe returned a stale error\n");
 		free(out);
 		return 1;
 	}

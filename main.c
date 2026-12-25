@@ -29,7 +29,7 @@ handle_signal(int sig)
 	if (sig == SIGTSTP)
 		suspend_requested = 1;
 	else if (sig != SIGWINCH)
-		quit = 1;
+		quit = sig;
 }
 
 bool
@@ -48,9 +48,11 @@ enter(const struct termios *saved)
 	mode.c_cc[VTIME] = 0;
 	if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) == -1)
 		return false;
-	clearerr(stdout);
-	fputs("\033[?1049h\033[?25l", stdout);
-	fflush(stdout);
+	static const char start[] = "\033[?1049h\033[?25l";
+	if (write(STDOUT_FILENO, start, sizeof(start) - 1) != sizeof(start) - 1) {
+		tcsetattr(STDIN_FILENO, TCSANOW, saved);
+		return false;
+	}
 	return true;
 }
 
@@ -62,9 +64,8 @@ leave(const struct termios *saved)
 	// A stopped terminal or full pty must not hold up shutdown.
 	struct pollfd output = {.fd = STDOUT_FILENO, .events = POLLOUT};
 	if (poll(&output, 1, 100) > 0 && (output.revents & POLLOUT)) {
-		clearerr(stdout);
-		fputs("\033[0m\033[?25h\033[?1049l", stdout);
-		fflush(stdout);
+		static const char reset[] = "\033[0m\033[?25h\033[?1049l";
+		(void)write(STDOUT_FILENO, reset, sizeof(reset) - 1);
 	}
 }
 
@@ -73,15 +74,29 @@ display(const struct view *v, const struct snapshot *s)
 {
 	struct screen screen;
 	render(&screen, v, s);
-	if (!v->once)
-		fputs("\033[H", stdout);
+	// Keep each frame local. A stdio flush at exit can retry an interrupted
+	// terminal write and hang indefinitely when the reader has stopped.
+	char frame[16384];
+	size_t len = 0;
 	for (int i = 0; i < screen.count; i++) {
-		if (i)
-			fputs(v->once ? "\n" : "\033[K\r\n", stdout);
-		fputs(screen.lines[i], stdout);
+		const char *prefix = v->once ? "" : i ? "\033[K\r\n" : "\033[H";
+		const char *suffix = v->once ? "\n" : i == screen.count - 1 ? "\033[K\033[J" : "";
+		int n = snprintf(frame + len, sizeof(frame) - len, "%s%s%s",
+		    prefix, screen.lines[i], suffix);
+		if (n < 0 || (size_t)n >= sizeof(frame) - len)
+			return false;
+		len += n;
 	}
-	fputs(v->once ? "\n" : "\033[K\033[J", stdout);
-	return fflush(stdout) == 0 && !ferror(stdout);
+	size_t sent = 0;
+	while (sent < len && !interrupted()) {
+		ssize_t n = write(STDOUT_FILENO, frame + sent, len - sent);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return false;
+		sent += n;
+	}
+	return sent == len;
 }
 
 static const char *
@@ -110,8 +125,6 @@ monitor(struct collector *c, struct view *v)
 	sigaddset(&active, SIGWINCH);
 	sigprocmask(SIG_SETMASK, &active, NULL);
 
-	static char frame[16384];
-	setvbuf(stdout, frame, _IOFBF, sizeof(frame));
 	struct termios saved;
 	const char *error = NULL;
 	if (tcgetattr(STDIN_FILENO, &saved) == -1 || !enter(&saved)) {
@@ -123,7 +136,12 @@ monitor(struct collector *c, struct view *v)
 		if (suspend_requested) {
 			suspend_requested = 0;
 			leave(&saved);
-			if (raise(SIGSTOP) || !enter(&saved)) {
+			if (quit)
+				goto done;
+			int stopped = raise(SIGSTOP);
+			if (quit)
+				goto done;
+			if (stopped || !enter(&saved)) {
 				error = "cannot resume terminal";
 				goto done;
 			}
@@ -267,9 +285,30 @@ main(int argc, char **argv)
 		v.once = true;
 	v.color = !v.once && (!no_color || !*no_color);
 
-	const char *error = v.once ? sample(&c) : monitor(&c, &v);
-	if (!error && v.once && !display(&v, &c.data))
-		error = "cannot write report";
+	const char *error;
+	if (v.once) {
+		// Reap the isolated probe group before propagating a report interrupt.
+		const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT};
+		struct sigaction action = {.sa_handler = handle_signal};
+		sigemptyset(&action.sa_mask);
+		for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
+			if (sigaction(signals[i], &action, NULL) == -1) {
+				perror("zatop: sigaction");
+				return 1;
+			}
+		}
+		error = sample(&c);
+		if (!error && !display(&v, &c.data))
+			error = "cannot write report";
+		if (quit) {
+			int sig = quit;
+			signal(sig, SIG_DFL);
+			raise(sig);
+			return 128 + sig;
+		}
+	} else {
+		error = monitor(&c, &v);
+	}
 	if (error)
 		fprintf(stderr, "zatop: %s\n", error);
 	return error != NULL;
