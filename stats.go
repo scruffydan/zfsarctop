@@ -102,13 +102,15 @@ type snapshot struct {
 	reads, writes []float64
 }
 
+const historyLimit = 30
+
 func rates(history []float64, old, next counters, key string, seconds float64) []float64 {
 	a, ok1 := old[key]
 	b, ok2 := next[key]
 	if !ok1 || !ok2 || seconds <= 0 || b < a {
 		return nil
 	}
-	if len(history) == 30 {
+	if len(history) == historyLimit {
 		history = history[1:]
 	}
 	return append(history, float64(b-a)/seconds)

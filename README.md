@@ -20,9 +20,9 @@ Compression                      1.50x    Compression                      1.50x
 Logical size                 15.00 GiB    Logical size                 96.00 GiB
 Demand data hits                94.00%    L2-only headers              48.00 MiB
 --------------------------------------------------------------------------------
-L2ARC I/O   2s intervals
-Read   .:-@=...-#=....:--:...#+-..::.                                 1.00 MiB/s
-Write  ..:-#@#=...:-...:---==+*=..::.                                 2.00 MiB/s
+L2ARC I/O   2s intervals                             Current                Peak
+Read   ··▁▂▄█▆▄▂▁···▁▂▄▇▆▃▁···▁▃▂▁··▁             1.00 MiB/s          8.00 MiB/s
+Write  ▁▂▃▂▂▄▅▄█▇▅▃▂▁·▁·▁▂▃▁···▂▁▂▁·▂             2.00 MiB/s          8.00 MiB/s
 nvme0  31.9 C   Wear 2%   Spare 100%   Media errors 0
 --------------------------------------------------------------------------------
 Space pause   R rebuild   Q quit
@@ -88,9 +88,13 @@ continues without those readings. The program never invokes sudo.
 - The ARC bar compares size with the adaptive RAM target. The L2ARC bar uses
   allocated bytes and combined cache device capacity across imported pools.
   L2-only header memory excludes headers shared with ARC.
-- L2ARC read and write rates come from consecutive byte counter samples.
-  Each graph scales to its own recent peak. The first sample has no rate.
-  A single report shows cumulative bytes instead. A dash means unavailable.
+- The cyan **Read** and yellow **Write** graphs show L2ARC traffic. The
+  newest interval is on the right. A dot (`·`) means idle. Blocks from
+  `▁` to `█` show increasing activity. Use a UTF-8 terminal for the graphs.
+- **Current** is the rate since the previous sample. Each row scales to
+  its own **Peak** over the last 30 intervals (about a minute by default).
+  Narrow windows hide older bars without changing the peak. A dash means
+  no rate is available yet. A single report (`-1`) shows cumulative bytes.
 - Pool health and cache capacity refresh every ten seconds at most. SMART
   readings refresh at most once a minute and cover only the selected controller.
 

@@ -3,6 +3,8 @@ package main
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 )
 
@@ -77,24 +79,58 @@ func meter(width int, used, total uint64) string {
 	return fmt.Sprintf("[%s%s] %6.1f%%", strings.Repeat("#", fill), strings.Repeat(".", length-fill), 100*fraction)
 }
 
-func graph(points []float64, width int) string {
-	const levels = ".:-=+*#%@"
-	if len(points) > width {
-		points = points[len(points)-width:]
+func rateText(n float64) string {
+	if n > 0 && n < 1 {
+		return "<1 B/s"
 	}
-	peak := 0.0
-	for _, p := range points {
-		peak = max(peak, p)
-	}
+	return bytesText(n) + "/s"
+}
+
+const ioLabelWidth = 7
+
+// The peak covers the full history even when only its newest bars fit.
+func ioRow(name string, points []float64, width, field int, color string) string {
+	barWidth := width - 2*field - ioLabelWidth
+	now, peak := "-", "-"
 	var line strings.Builder
-	for _, p := range points {
-		i := 0
-		if peak > 0 {
-			i = int(p / peak * float64(len(levels)-1))
+	if len(points) != 0 {
+		high := slices.Max(points)
+		now, peak = rateText(points[len(points)-1]), rateText(high)
+		levels := []rune("▁▂▃▄▅▆▇█")
+		for _, n := range points[max(0, len(points)-barWidth):] {
+			if n == 0 {
+				line.WriteRune('·')
+				continue
+			}
+			i := int(math.Ceil(n / high * float64(len(levels))))
+			line.WriteRune(levels[i-1])
 		}
-		line.WriteByte(levels[i])
 	}
-	return line.String()
+	// Format single-cell glyphs before adding any ANSI escape sequences.
+	row := fmt.Sprintf("%-*s%-*s%*s%*s", ioLabelWidth, name, barWidth, line.String(), field, now, field, peak)
+	if color != "" {
+		return color + row + "\033[0m"
+	}
+	return row
+}
+
+func (v view) ioRows(s snapshot, width int) []string {
+	// Leave space for all samples when possible, and at least one space
+	// before each rate even at 1023.99 MiB/s.
+	field := min(20, max(14, (width-ioLabelWidth-historyLimit)/2))
+	title := fmt.Sprintf("L2ARC I/O   %ds intervals", v.delay)
+	if len(title) > width-2*field {
+		title = fmt.Sprintf("L2ARC  %ds", v.delay)
+	}
+	var readColor, writeColor string
+	if v.color {
+		readColor, writeColor = "\033[36m", "\033[33m"
+	}
+	return []string{
+		fmt.Sprintf("%-*s%*s%*s", width-2*field, title, field, "Current", field, "Peak"),
+		ioRow("Read", s.reads, width, field, readColor),
+		ioRow("Write", s.writes, width, field, writeColor),
+	}
 }
 
 func pair(width int, label, value string) string {
@@ -175,18 +211,7 @@ func (v view) render(s snapshot) string {
 		if v.once {
 			lines = append(lines, "L2ARC I/O totals", pair(w, "Read", c.bytes("l2_read_bytes")), pair(w, "Write", c.bytes("l2_write_bytes")))
 		} else {
-			lines = append(lines, fmt.Sprintf("L2ARC I/O   %ds intervals", v.delay))
-			for _, op := range []struct {
-				name   string
-				points []float64
-			}{{"Read", s.reads}, {"Write", s.writes}} {
-				value := "-"
-				if n := len(op.points); n > 0 {
-					value = bytesText(op.points[n-1]) + "/s"
-				}
-				label := fmt.Sprintf("%-6s %s", op.name, graph(op.points, w-23))
-				lines = append(lines, pair(w, label, value))
-			}
+			lines = append(lines, v.ioRows(s, w)...)
 		}
 		text := s.smart
 		for len(text) > w {

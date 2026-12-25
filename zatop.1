@@ -69,7 +69,13 @@ This excludes shared ARC headers.
 .Pp
 Read and write rates are derived from the differences between two successive
 L2ARC counter samples.
-Each graph scales independently to its peak over the last 30 intervals.
+The cyan read graph and yellow write graph show the newest interval
+on the right.
+In a UTF-8 terminal, a dot means no activity and taller blocks mean
+higher rates.
+The Current column shows the most recent interval.
+Each graph scales independently to its Peak over the last 30 intervals,
+even when the terminal is too narrow to show all 30 samples.
 A dash denotes a missing value or a rate without enough samples.
 .Sh ENVIRONMENT
 .Bl -tag -width "NO_COLOR"

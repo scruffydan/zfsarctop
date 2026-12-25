@@ -4,9 +4,11 @@ package main
 import (
 	"errors"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func fixture(t *testing.T, name string) string {
@@ -101,8 +103,55 @@ func TestRates(t *testing.T) {
 			t.Errorf("kept invalid history %v", reset)
 		}
 	}
-	if graph([]float64{0, 0}, 2) != ".." || graph([]float64{0, 1, 2}, 2) != "+@" {
-		t.Fatal("bad scaling")
+}
+
+func TestIOGraphs(t *testing.T) {
+	v := view{delay: 2}
+	s := snapshot{reads: []float64{0, 1, 1024, 512, 0.25}, writes: []float64{0, 0}}
+	rows := v.ioRows(s, 80)
+	if !strings.Contains(rows[1], "·▁█▄▁") || !strings.HasSuffix(rows[1], "1.00 KiB/s") || !strings.Contains(rows[1], "<1 B/s") {
+		t.Errorf("low activity, peak or current rate lost: %q", rows[1])
+	}
+	if !strings.Contains(rows[2], "··") || strings.Count(rows[2], "0 B/s") != 2 {
+		t.Errorf("idle row: %q", rows[2])
+	}
+	s.writes = nil
+	if row := v.ioRows(s, 80)[2]; strings.Count(row, "-") != 2 || strings.Contains(row, "·") {
+		t.Errorf("an absent rate should not look idle: %q", row)
+	}
+	// The highest read falls outside the visible bars but is still in history.
+	s.reads = append([]float64{8192}, make([]float64, 29)...)
+	s.writes = []float64{1, 2}
+	rows = v.ioRows(s, 40)
+	if !strings.HasSuffix(rows[1], "8.00 KiB/s") || !strings.Contains(rows[2], "▄█") || !strings.HasSuffix(rows[2], "2 B/s") {
+		t.Errorf("incorrect independent peaks: %q", rows)
+	}
+	s.reads = rates(s.reads, counters{"read": 0}, counters{"read": 1}, "read", 1)
+	if row := v.ioRows(s, 40)[1]; !strings.HasSuffix(row, "1 B/s") || !strings.Contains(row, "····█") {
+		t.Errorf("expired peak: %q", row)
+	}
+}
+
+func TestIOColumns(t *testing.T) {
+	ansi := regexp.MustCompile("\033\\[[0-9;]*m")
+	points := make([]float64, 30)
+	for i := range points {
+		points[i] = 1023.99 * 1024 * 1024
+	}
+	s := snapshot{reads: points, writes: points}
+	for w := 40; w <= 104; w++ {
+		v := view{delay: 60}
+		plain := v.ioRows(s, w)
+		v.color = true
+		colored := v.ioRows(s, w)
+		for i, line := range plain {
+			if utf8.RuneCountInString(line) != w || ansi.ReplaceAllString(colored[i], "") != line {
+				t.Fatalf("column mismatch at width %d: %q", w, colored[i])
+			}
+		}
+		if !strings.HasPrefix(colored[1], "\033[36m") || !strings.HasPrefix(colored[2], "\033[33m") {
+			t.Fatal("missing read or write color")
+		}
 	}
 }
 
@@ -131,7 +180,7 @@ func TestDisplay(t *testing.T) {
 				t.Fatal(screen)
 			}
 			for _, line := range strings.Split(screen, "\033[K\r\n") {
-				if len(line) > width {
+				if utf8.RuneCountInString(line) > width {
 					t.Errorf("overflow at %d: %q", width, line)
 				}
 			}
