@@ -99,7 +99,7 @@ func ioRow(name string, points []float64, width, field int, color string) string
 		levels := []rune("▁▂▃▄▅▆▇█")
 		for _, n := range points[max(0, len(points)-barWidth):] {
 			if n == 0 {
-				line.WriteRune('·')
+				line.WriteByte(' ')
 				continue
 			}
 			i := int(math.Ceil(n / high * float64(len(levels))))

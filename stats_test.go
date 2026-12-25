@@ -109,14 +109,18 @@ func TestIOGraphs(t *testing.T) {
 	v := view{delay: 2}
 	s := snapshot{reads: []float64{0, 1, 1024, 512, 0.25}, writes: []float64{0, 0}}
 	rows := v.ioRows(s, 80)
-	if !strings.Contains(rows[1], "·▁█▄▁") || !strings.HasSuffix(rows[1], "1.00 KiB/s") || !strings.Contains(rows[1], "<1 B/s") {
+	if !strings.Contains(rows[1], "▁█▄▁") || !strings.HasSuffix(rows[1], "1.00 KiB/s") || !strings.Contains(rows[1], "<1 B/s") {
 		t.Errorf("low activity, peak or current rate lost: %q", rows[1])
 	}
-	if !strings.Contains(rows[2], "··") || strings.Count(rows[2], "0 B/s") != 2 {
+	if strings.Join(strings.Fields(rows[2]), " ") != "Write 0 B/s 0 B/s" {
 		t.Errorf("idle row: %q", rows[2])
 	}
+	s.writes = []float64{1, 0, 0, 1, 0}
+	if row := v.ioRows(s, 80)[2]; !strings.Contains(row, "█  █ ") || !strings.Contains(row, "0 B/s") {
+		t.Errorf("idle intervals should leave gaps: %q", row)
+	}
 	s.writes = nil
-	if row := v.ioRows(s, 80)[2]; strings.Count(row, "-") != 2 || strings.Contains(row, "·") {
+	if row := v.ioRows(s, 80)[2]; strings.Join(strings.Fields(row), " ") != "Write - -" {
 		t.Errorf("an absent rate should not look idle: %q", row)
 	}
 	// The highest read falls outside the visible bars but is still in history.
@@ -127,7 +131,7 @@ func TestIOGraphs(t *testing.T) {
 		t.Errorf("incorrect independent peaks: %q", rows)
 	}
 	s.reads = rates(s.reads, counters{"read": 0}, counters{"read": 1}, "read", 1)
-	if row := v.ioRows(s, 40)[1]; !strings.HasSuffix(row, "1 B/s") || !strings.Contains(row, "····█") {
+	if row := v.ioRows(s, 40)[1]; !strings.HasSuffix(row, "1 B/s") || !strings.Contains(row, "█") || strings.Count(row, "1 B/s") != 2 {
 		t.Errorf("expired peak: %q", row)
 	}
 }
