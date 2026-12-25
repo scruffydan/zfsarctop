@@ -1,0 +1,124 @@
+# zfstop
+
+A read-only terminal monitor for FreeBSD OpenZFS. See how often RAM and SSD
+cache serve reads, how much memory L2ARC-only headers use, and how much data
+ZFS recovered from persistent cache after a reboot.
+
+The dashboard refreshes every two seconds. This example uses synthetic data.
+
+```text
+zfstop  12:00:00                                                    FreeBSD 15.2
+tank ONLINE
+--------------------------------------------------------------------------------
+ARC / RAM                                 L2ARC / SSD
+[#####################.......]   75.0%    [##############..............]   50.0%
+Size                         12.00 GiB    Size                         64.00 GiB
+Target                       16.00 GiB    Capacity                    128.00 GiB
+Hit rate                        98.50%    Hit rate                        25.00%
+Hits / misses           98.50k / 1.50k    Hits / misses              600 / 1.80k
+Compression                      1.50x    Compression                      1.50x
+Logical size                 15.00 GiB    Logical size                 96.00 GiB
+Demand data hits                94.00%    L2-only headers              48.00 MiB
+--------------------------------------------------------------------------------
+L2ARC I/O   2s intervals
+Read   .:-@=...-#=....:--:...#+-..::.                                 1.00 MiB/s
+Write  ..:-#@#=...:-...:---==+*=..::.                                 2.00 MiB/s
+nvme0  31.9 C   Wear 2%   Spare 100%   Media errors 0
+--------------------------------------------------------------------------------
+Space pause   R rebuild   Q quit
+```
+
+## Install on FreeBSD
+
+Build with Go 1.22 or newer and FreeBSD make. The executable uses base system
+commands and has no third-party Go dependencies. Live monitoring targets
+FreeBSD 15.x with OpenZFS. It has been cross-compiled and tested with sample
+data. Native validation on a running FreeBSD pool is still pending.
+
+Install the build tools if needed. Run privileged commands as root or with
+your usual privilege tool.
+
+```sh
+sudo pkg install go git
+git clone https://github.com/scruffydan/zfstop.git
+cd zfstop
+make
+make test
+./zfstop -1
+```
+
+The last command prints a single report. Check the pool names and cache
+sizes against `zpool status` and `zpool iostat -v`. Then install the program
+and manual under `/usr/local`.
+
+```sh
+sudo make install
+zfstop
+man 1 zfstop
+```
+
+For a user-only install, run `make install PREFIX="$HOME/.local"` instead.
+Start it with `~/.local/bin/zfstop`.
+
+## Controls and options
+
+| Key | Action |
+| --- | --- |
+| Space | Pause or resume sampling |
+| R | Switch between I/O activity and rebuild counters |
+| Q | Quit and restore the terminal |
+
+```sh
+zfstop -d 5         # refresh every five seconds
+zfstop -1           # print a plain-text snapshot
+zfstop -1 -r        # print persistent cache rebuild counters
+zfstop -n nvme0     # include this controller's SMART readings
+NO_COLOR=1 zfstop   # disable color
+```
+
+Use `nvmecontrol devlist` to identify a controller. The optional SMART display
+needs permission to read its health log. If access fails, the dashboard
+continues without those readings. The program never invokes sudo.
+
+## Reading the display
+
+- ARC and L2ARC counters cover the whole host. Each hit rate uses that cache's
+  own cumulative hits and misses. A 25% L2ARC hit rate means one in four L2ARC
+  lookups succeeded.
+- The ARC bar compares size with the adaptive RAM target. The L2ARC bar uses
+  allocated bytes and combined cache device capacity across imported pools.
+  L2-only header memory excludes headers shared with ARC.
+- L2ARC read and write rates come from consecutive byte counter samples.
+  Each graph scales to its own recent peak. The first sample has no rate.
+  A single report shows cumulative bytes instead. A dash means unavailable.
+- Pool health and cache capacity refresh every ten seconds at most. SMART
+  readings refresh at most once a minute and cover only the selected controller.
+
+## Update or uninstall
+
+From the checkout, use the same prefix you installed with.
+
+```sh
+git pull --ff-only
+make
+make test
+sudo make install
+```
+
+To remove the installed program and manual, run `sudo make uninstall`.
+
+## Development
+
+`make test` runs Go tests and vet without a live pool. Fixtures in
+`testdata/` contain synthetic examples. To cross-compile for FreeBSD on x86-64
+and stage the files without installing on the build machine, use a clean
+checkout and run the following commands.
+
+```sh
+GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 make
+make install DESTDIR="$PWD/stage" PREFIX=/usr/local
+```
+
+## License
+
+[BSD 2-Clause](LICENSE)

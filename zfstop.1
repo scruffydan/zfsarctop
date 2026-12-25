@@ -1,0 +1,98 @@
+.\" SPDX-License-Identifier: BSD-2-Clause
+.Dd December 25, 2026
+.Dt ZFSTOP 1
+.Os
+.Sh NAME
+.Nm zfstop
+.Nd monitor FreeBSD OpenZFS ARC and L2ARC activity
+.Sh SYNOPSIS
+.Nm
+.Op Fl 1
+.Op Fl h
+.Op Fl r
+.Op Fl d Ar seconds
+.Op Fl n Ar controller
+.Sh DESCRIPTION
+.Nm
+displays system-wide cache statistics and the health of imported pools.
+It reads the local kernel counters and runs read-only
+.Xr zpool 8
+commands.
+It does not change the pool or cache settings.
+.Pp
+The options are as follows:
+.Bl -tag -width "-n controller"
+.It Fl 1
+Print a single plain-text report and exit.
+This is the default when input or output is redirected or
+.Ev TERM
+is set to
+.Dq dumb .
+The report shows cumulative byte counts in place of rates.
+.It Fl d Ar seconds
+Refresh every 1 to 60 seconds.
+The default is 2.
+.It Fl h
+Print a usage summary and exit.
+.It Fl n Ar controller
+Show temperature, percentage used, available spare, and media errors
+from the specified NVMe controller, for example
+.Cm nvme0 .
+This requires permission to read its SMART log.
+The controller is selected explicitly and may cover devices outside ZFS.
+.It Fl r
+Start with persistent L2ARC rebuild counters visible.
+.El
+.Sh INTERACTIVE COMMANDS
+.Bl -tag -width "Space"
+.It Ic Space
+Pause or resume sampling.
+The next sample starts a fresh rate history.
+.It Ic R
+Switch between I/O activity and rebuild statistics.
+This only changes the display.
+.It Ic Q
+Quit.
+.El
+.Sh DISPLAY
+The ARC bar shows the current size relative to its adaptive target.
+The L2ARC bar shows allocated space relative to combined cache capacity
+across all pools.
+Pool status and capacity are sampled at most once every 10 seconds.
+SMART data is sampled at most once per minute.
+.Pp
+Hit rates use cumulative hits divided by hits plus misses for each
+cache separately.
+The ARC and L2ARC rates have different denominators.
+L2-only headers count memory for entries tracked solely by L2ARC.
+This excludes shared ARC headers.
+.Pp
+Read and write rates are derived from the differences between two successive
+L2ARC counter samples.
+Each graph scales independently to its peak over the last 30 intervals.
+A dash denotes a missing value or a rate without enough samples.
+.Sh ENVIRONMENT
+.Bl -tag -width "NO_COLOR"
+.It Ev NO_COLOR
+A nonempty value disables color.
+.El
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+Show the dashboard with a five-second refresh:
+.Pp
+.Dl $ zfstop -d 5
+.Pp
+Print the rebuild counters once:
+.Pp
+.Dl $ zfstop -1 -r
+.Pp
+Include the health of a specific controller:
+.Pp
+.Dl $ zfstop -n nvme0
+.Sh SEE ALSO
+.Xr systat 1 ,
+.Xr top 1 ,
+.Xr nvmecontrol 8 ,
+.Xr sysctl 8 ,
+.Xr zpool 8
