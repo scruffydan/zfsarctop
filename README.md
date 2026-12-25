@@ -35,13 +35,36 @@ Space pause   R rebuild stats   Q quit
 
 ## Install on FreeBSD
 
-Build with Go 1.22 or newer and FreeBSD make. The executable uses base system
-commands and has no third-party Go dependencies. Live monitoring targets
-FreeBSD 15.x with OpenZFS. It has been cross-compiled and tested with sample
-data. Native validation on a running FreeBSD pool is still pending.
+The live dashboard has been tested on FreeBSD 15.2 with OpenZFS. Run
+privileged commands as root or with your usual privilege tool.
 
-Install the build tools if needed. Run privileged commands as root or with
-your usual privilege tool.
+### Download the amd64 binary
+
+Download `zatop-freebsd-amd64.tar.gz` and `SHA256SUMS` from the
+[latest release](https://github.com/scruffydan/zfsarctop/releases/latest).
+Save both files in a new directory. From that directory, verify the archive,
+extract it and print a single report. You don't need Go for this method.
+
+```sh
+sha256sum -c SHA256SUMS &&
+tar -xzf zatop-freebsd-amd64.tar.gz &&
+./zatop -1
+```
+
+To install the verified binary and manual, run these commands from the
+extraction directory.
+
+```sh
+sudo install -d /usr/local/bin /usr/local/share/man/man1
+sudo install -m 0555 zatop /usr/local/bin/zatop
+sudo install -m 0444 zatop.1 /usr/local/share/man/man1/zatop.1
+zatop
+```
+
+### Build from source
+
+Build with Go 1.22 or newer and FreeBSD make. The executable uses base system
+commands and has no third-party Go dependencies.
 
 ```sh
 sudo pkg install go git
@@ -136,26 +159,8 @@ archive. A manual run produces a workflow artifact called `freebsd-amd64`.
 Unzip it to get `zatop-freebsd-amd64.tar.gz` and `SHA256SUMS`.
 
 Pushing a tag such as `v0.1.0` also prepares a **draft** GitHub release with
-both files. A tag with a suffix such as `v0.1.0-rc.1` marks the draft as a
-prerelease. Review the draft and test the build on FreeBSD before publishing.
-
-To verify and try the download on FreeBSD, put both files in a new directory,
-then run the following commands there.
-
-```sh
-sha256sum -c SHA256SUMS &&
-tar -xzf zatop-freebsd-amd64.tar.gz &&
-./zatop -1
-```
-
-To install the verified binary and manual without installing Go, run these
-commands from the extraction directory.
-
-```sh
-sudo install -d /usr/local/bin /usr/local/share/man/man1
-sudo install -m 0555 zatop /usr/local/bin/zatop
-sudo install -m 0444 zatop.1 /usr/local/share/man/man1/zatop.1
-```
+both files. A hyphenated tag marks the draft as a prerelease.
+Review the draft and test the build on FreeBSD before publishing.
 
 ## License
 
