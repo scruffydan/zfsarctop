@@ -166,8 +166,14 @@ sample(struct collector *c)
 	struct snapshot *s = &c->data;
 	struct counter next[NFIELDS] = {0};
 	char *raw = probe("/sbin/sysctl", "kstat.zfs.misc.arcstats");
-	if (!raw)
-		return "cannot read ARC counters (is ZFS loaded?)";
+	if (!raw) {
+		switch (errno) {
+		case ETIMEDOUT: return "reading ARC counters timed out";
+		case ENOENT: return "cannot find /usr/bin/timeout or /sbin/sysctl";
+		case EACCES: return "cannot execute /usr/bin/timeout or /sbin/sysctl";
+		default: return "cannot read ARC counters (is ZFS loaded?)";
+		}
+	}
 	const char *error = parse_arc(raw, next);
 	free(raw);
 	if (error)

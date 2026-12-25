@@ -12,8 +12,10 @@ L2ARC-only headers use, and how much cache ZFS restored after a reboot.
 
 ## Install on FreeBSD
 
-The prebuilt binary runs on FreeBSD/amd64 with OpenZFS. Check that
-`uname -m` prints `amd64`. You can try it without root access.
+The C build uses FreeBSD 14.4 system libraries and has been tested on
+FreeBSD 14.4/amd64 with OpenZFS. Check that `uname -m` prints `amd64`.
+You can try it without root access. On older releases, [build from
+source](#build-from-source) to use the libraries on your system.
 
 ### Download and verify
 
@@ -135,9 +137,9 @@ original installation.
 
 ## Development
 
-`make test` checks the collector and dashboard on FreeBSD or Linux without
-a live pool. Fixtures in `testdata/` contain synthetic examples. Live
-sampling requires FreeBSD with OpenZFS.
+`make test` checks probe isolation, the collector and the dashboard on
+FreeBSD or Linux without a live pool. Fixtures in `testdata/` contain
+synthetic examples. Live sampling requires FreeBSD with OpenZFS.
 
 For a small, stripped executable, run the following in a clean FreeBSD
 checkout. The second command stages the executable and manual under

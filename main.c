@@ -5,6 +5,7 @@
 #include <sys/select.h>
 #include <sys/utsname.h>
 #include <errno.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,16 +32,25 @@ handle_signal(int sig)
 		quit = 1;
 }
 
+bool
+interrupted(void)
+{
+	return quit || suspend_requested;
+}
+
 static bool
 enter(const struct termios *saved)
 {
 	struct termios mode = *saved;
 	mode.c_lflag &= ~(ECHO | ICANON);
-	mode.c_cc[VMIN] = 1;
+	// A terminal signal may flush pending input after pselect reports it.
+	mode.c_cc[VMIN] = 0;
 	mode.c_cc[VTIME] = 0;
 	if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) == -1)
 		return false;
+	clearerr(stdout);
 	fputs("\033[?1049h\033[?25l", stdout);
+	fflush(stdout);
 	return true;
 }
 
@@ -49,8 +59,13 @@ leave(const struct termios *saved)
 {
 	if (tcsetattr(STDIN_FILENO, TCSANOW, saved) == -1)
 		fprintf(stderr, "zatop: could not restore terminal settings, run stty sane\n");
-	fputs("\033[0m\033[?25h\033[?1049l", stdout);
-	fflush(stdout);
+	// A stopped terminal or full pty must not hold up shutdown.
+	struct pollfd output = {.fd = STDOUT_FILENO, .events = POLLOUT};
+	if (poll(&output, 1, 100) > 0 && (output.revents & POLLOUT)) {
+		clearerr(stdout);
+		fputs("\033[0m\033[?25h\033[?1049l", stdout);
+		fflush(stdout);
+	}
 }
 
 static bool
@@ -72,11 +87,12 @@ display(const struct view *v, const struct snapshot *s)
 static const char *
 monitor(struct collector *c, struct view *v)
 {
-	// Unblock handled signals atomically with the wait, so a resize or quit
-	// just before a paused wait cannot be missed. Never do I/O in a handler.
+	// Defer resizes until pselect, but allow quit and suspend to interrupt
+	// slow probes and terminal writes. Block all handled signals between
+	// checking the flags and waiting, even when paused indefinitely.
 	const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGWINCH, SIGTSTP, SIGPIPE};
 	struct sigaction action = {.sa_handler = handle_signal};
-	sigset_t blocked, original;
+	sigset_t blocked, original, waiting, active;
 	sigemptyset(&action.sa_mask);
 	sigemptyset(&blocked);
 	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
@@ -87,17 +103,30 @@ monitor(struct collector *c, struct view *v)
 	if (sigprocmask(SIG_BLOCK, &blocked, &original) == -1)
 		return "cannot block terminal signals";
 
+	waiting = original;
+	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++)
+		sigdelset(&waiting, signals[i]);
+	active = waiting;
+	sigaddset(&active, SIGWINCH);
+	sigprocmask(SIG_SETMASK, &active, NULL);
+
+	static char frame[16384];
+	setvbuf(stdout, frame, _IOFBF, sizeof(frame));
 	struct termios saved;
-	if (tcgetattr(STDIN_FILENO, &saved) == -1 || !enter(&saved))
-		return "cannot set terminal mode";
 	const char *error = NULL;
-	double next = monotime() + v->delay;
+	if (tcgetattr(STDIN_FILENO, &saved) == -1 || !enter(&saved)) {
+		error = "cannot set terminal mode";
+		goto done;
+	}
+	double next = monotime();
 	while (!quit) {
 		if (suspend_requested) {
 			suspend_requested = 0;
 			leave(&saved);
-			if (raise(SIGSTOP) || !enter(&saved))
-				return "cannot resume terminal";
+			if (raise(SIGSTOP) || !enter(&saved)) {
+				error = "cannot resume terminal";
+				goto done;
+			}
 			if (!v->paused) {
 				c->previous = 0;
 				next = monotime();
@@ -105,6 +134,11 @@ monitor(struct collector *c, struct view *v)
 		}
 		if (!v->paused && monotime() >= next) {
 			error = sample(c);
+			if (interrupted()) {
+				error = NULL;
+				c->next_pool = c->next_smart = 0;
+				continue;
+			}
 			if (error)
 				break;
 			next += v->delay;
@@ -117,6 +151,8 @@ monitor(struct collector *c, struct view *v)
 			v->height = ws.ws_row;
 		}
 		if (!display(v, &c->data)) {
+			if (interrupted())
+				continue;
 			error = "cannot write dashboard";
 			break;
 		}
@@ -129,15 +165,24 @@ monitor(struct collector *c, struct view *v)
 		fd_set input;
 		FD_ZERO(&input);
 		FD_SET(STDIN_FILENO, &input);
-		int ready = pselect(1, &input, NULL, NULL, v->paused ? NULL : &timeout, &original);
-		if (ready < 0 && errno != EINTR) {
+		sigprocmask(SIG_BLOCK, &blocked, NULL);
+		int ready = interrupted() ? 0 :
+		    pselect(1, &input, NULL, NULL, v->paused ? NULL : &timeout, &waiting);
+		int wait_error = errno;
+		sigprocmask(SIG_SETMASK, &active, NULL);
+		if (interrupted())
+			continue;
+		if (ready < 0 && wait_error != EINTR) {
 			error = "cannot wait for input";
 			break;
 		}
 		if (ready <= 0)
 			continue;
 		char key;
-		if (read(STDIN_FILENO, &key, 1) != 1 || key == 'q' || key == 'Q')
+		ssize_t n = read(STDIN_FILENO, &key, 1);
+		if (interrupted())
+			continue;
+		if (n != 1 || key == 'q' || key == 'Q')
 			break;
 		if (key == 'r' || key == 'R')
 			v->rebuild = !v->rebuild;
@@ -151,6 +196,7 @@ monitor(struct collector *c, struct view *v)
 		}
 	}
 	leave(&saved);
+done:
 	sigprocmask(SIG_SETMASK, &original, NULL);
 	return error;
 }
@@ -221,13 +267,9 @@ main(int argc, char **argv)
 		v.once = true;
 	v.color = !v.once && (!no_color || !*no_color);
 
-	const char *error = sample(&c);
-	if (!error) {
-		if (!v.once)
-			error = monitor(&c, &v);
-		else if (!display(&v, &c.data))
-			error = "cannot write report";
-	}
+	const char *error = v.once ? sample(&c) : monitor(&c, &v);
+	if (!error && v.once && !display(&v, &c.data))
+		error = "cannot write report";
 	if (error)
 		fprintf(stderr, "zatop: %s\n", error);
 	return error != NULL;

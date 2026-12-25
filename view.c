@@ -98,11 +98,13 @@ pair(int width, const char *label, struct text value)
 }
 
 static struct text
-meter(int width, uint64_t used, uint64_t total)
+meter(int width, struct counter used, uint64_t total)
 {
+	if (!used.known)
+		return format("-");
 	if (!total)
 		return format("Capacity unavailable");
-	double fraction = (double)used / total;
+	double fraction = (double)used.value / total;
 	int length = width - 10;
 	int fill = fraction >= 1 ? length : (int)(fraction * length + 0.5);
 	char bar[MAX_WIDTH];
@@ -119,8 +121,8 @@ panels(struct screen *out, const struct view *v, const struct snapshot *s, int w
 	int w = wide ? (width - 4) / 2 : width;
 	struct text panel[][2] = {
 		{format("ARC / RAM"), format("L2ARC / SSD")},
-		{meter(w, c[SIZE].value, c[TARGET].value),
-		    meter(w, c[L2_ASIZE].value, s->capacity)},
+		{meter(w, c[SIZE], c[TARGET].value),
+		    meter(w, c[L2_ASIZE], s->capacity)},
 		{pair(w, "Size", size_text(c[SIZE])), pair(w, "Size", size_text(c[L2_ASIZE]))},
 		{pair(w, "Target", size_text(c[TARGET])),
 		    pair(w, "Capacity", s->capacity ? bytes(s->capacity) : format("-"))},

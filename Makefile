@@ -19,8 +19,12 @@ zatop: $(SOURCES) zatop.h
 zatop.test: tests.c $(COMMON) zatop.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) -o $@ tests.c $(COMMON) -lm
 
-test: zatop.test
+command.test: command_test.c command.c zatop.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) -o $@ command_test.c command.c
+
+test: zatop.test command.test
 	./zatop.test
+	./command.test
 
 install: zatop
 	install -d "$(BINDIR)" "$(MAN1DIR)"
@@ -31,4 +35,4 @@ uninstall:
 	rm -f "$(BINDIR)/zatop" "$(MAN1DIR)/zatop.1"
 
 clean:
-	rm -f zatop zatop.test
+	rm -f zatop zatop.test command.test

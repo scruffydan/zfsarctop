@@ -164,10 +164,13 @@ test_graphs(void)
 	s.reads = (struct graph){{0, 1, 12, 24}, 4};
 	s.writes = (struct graph){{0, 0}, 2};
 	render(&out, &v, &s);
-	CHECK(!strncmp(out.lines[14] + 7, "   █", strlen("   █")));
-	CHECK(!strncmp(out.lines[15], "Read     ▄█", strlen("Read     ▄█")));
-	CHECK(!strncmp(out.lines[16] + 7, " ▁██", strlen(" ▁██")));
-	CHECK(!*out.lines[17] && strstr(out.lines[19], "Write") && strstr(out.lines[19], "0 B/s"));
+	int mid = 0;
+	while (mid < out.count && strncmp(out.lines[mid], "Read", 4))
+		mid++;
+	CHECK(mid > 0 && mid + 4 < out.count);
+	CHECK(strstr(out.lines[mid - 1], "   █") && strstr(out.lines[mid], "Read     ▄█"));
+	CHECK(strstr(out.lines[mid + 1], " ▁██") && !*out.lines[mid + 2]);
+	CHECK(strstr(out.lines[mid + 4], "Write") && strstr(out.lines[mid + 4], "0 B/s"));
 
 	s.reads = s.writes = (struct graph){{1}, 1};
 	const int sizes[][3] = {{80,18,1}, {80,20,2}, {80,22,3}, {80,24,3}, {40,24,2}};
@@ -215,11 +218,13 @@ test_display(void)
 	    "1.00 MiB/s", "96.00 GiB", "1.50x", "31.9 C"};
 	for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++)
 		CHECK(find(&out, values[i]));
+	const char *line = find(&out, "Write");
+	CHECK(line && strchr(line, '-') && !strstr(line, "0 B/s"));
 	v.once = true;
 	render(&out, &v, s);
 	CHECK(!find(&out, "\033") && !find(&out, "/s") && find(&out, "4.00 KiB"));
 	v.once = false;
-	for (v.width = 40; v.width <= 120; v.width++) {
+	for (v.width = 40; v.width <= MAX_WIDTH + 1; v.width++) {
 		for (int rebuild = 0; rebuild <= 1; rebuild++) {
 			v.rebuild = rebuild;
 			render(&out, &v, s);
@@ -243,8 +248,15 @@ test_display(void)
 	const char *rate = find(&out, "Hit rate"), *headers = find(&out, "L2-only headers");
 	CHECK(rate && strchr(rate, '-') && headers && headers[strlen(headers) - 1] == '-');
 	s->stats[MISSES].value = 20;
+	s->stats[L2_ASIZE] = (struct counter){0};
 	render(&out, &v, s);
 	CHECK(find(&out, " 0.00%"));
+	const char *bar = find(&out, "75.0%");
+	CHECK(bar && bar[strlen(bar) - 1] == '-');
+	s->stats[L2_ASIZE].known = true;
+	render(&out, &v, s);
+	bar = find(&out, "75.0%");
+	CHECK(bar && strstr(bar, " 0.0%"));
 }
 
 int

@@ -26,8 +26,9 @@ jobs:
             https://download.freebsd.org/releases/amd64/amd64/14.4-RELEASE/base.txz
           echo "769f60a6eea2938ad6b7943cfbcc17dfaf7d1f7ba59a32b869a00349302df853  $root/base.txz" | sha256sum -c -
           tar -xJf "$root/base.txz" -C "$root" ./lib ./usr/include ./usr/lib
-          make CC=clang CFLAGS="-Os -Werror -fPIE -fstack-protector-strong" \
-            LDFLAGS="--target=x86_64-unknown-freebsd14.4 --sysroot=$root -fuse-ld=lld -pie -s"
+          make CC="clang --target=x86_64-unknown-freebsd14.4 --sysroot=$root" \
+            CFLAGS="-Os -Werror -fPIE -fstack-protector-strong" \
+            LDFLAGS="-fuse-ld=lld -pie -s"
           readelf -h zatop | grep -F 'UNIX - FreeBSD'
           mkdir -p dist
           tar -czf dist/zatop-freebsd-amd64.tar.gz zatop zatop.1 LICENSE README.md
