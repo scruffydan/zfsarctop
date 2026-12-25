@@ -48,7 +48,7 @@ func monitor(c *collector, v view) error {
 	}
 	leave := func() {
 		if _, err := stty(saved); err != nil {
-			fmt.Fprintln(os.Stderr, "zfstop: could not restore terminal settings, run stty sane")
+			fmt.Fprintln(os.Stderr, "zatop: could not restore terminal settings, run stty sane")
 		}
 		fmt.Print("\033[0m\033[?25h\033[?1049l")
 	}
@@ -137,7 +137,7 @@ func run() error {
 	flag.StringVar(&c.nvme, "n", "", "include SMART for a controller such as nvme0")
 	flag.BoolVar(&v.rebuild, "r", false, "show persistent L2ARC rebuild counters")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "Usage: zfstop [-1] [-h] [-r] [-d seconds] [-n controller]")
+		fmt.Fprintln(flag.CommandLine.Output(), "Usage: zatop [-1] [-h] [-r] [-d seconds] [-n controller]")
 		flag.PrintDefaults()
 		fmt.Fprintln(flag.CommandLine.Output(), "Keys: Space pause/resume, R rebuild/I/O, Q quit")
 	}
@@ -181,7 +181,7 @@ func run() error {
 
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "zfstop:", err)
+		fmt.Fprintln(os.Stderr, "zatop:", err)
 		os.Exit(1)
 	}
 }

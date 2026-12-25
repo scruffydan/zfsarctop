@@ -1,3 +1,3 @@
-module github.com/scruffydan/zfstop
+module github.com/scruffydan/zfsarctop
 
 go 1.22

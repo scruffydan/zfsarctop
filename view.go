@@ -160,7 +160,7 @@ func (v view) render(s snapshot) string {
 		pools = pools[:w-3] + "..."
 	}
 	rule := strings.Repeat("-", w)
-	lines := []string{pair(w, "zfstop  "+s.at.Format("15:04:05"), title), pools, rule}
+	lines := []string{pair(w, "zatop  "+s.at.Format("15:04:05"), title), pools, rule}
 	lines = append(lines, v.panels(s, w)...)
 	lines = append(lines, rule)
 	c := s.stats

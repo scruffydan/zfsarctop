@@ -1,9 +1,9 @@
 .\" SPDX-License-Identifier: BSD-2-Clause
 .Dd December 25, 2026
-.Dt ZFSTOP 1
+.Dt ZATOP 1
 .Os
 .Sh NAME
-.Nm zfstop
+.Nm zatop
 .Nd monitor FreeBSD OpenZFS ARC and L2ARC activity
 .Sh SYNOPSIS
 .Nm
@@ -81,15 +81,15 @@ A nonempty value disables color.
 .Sh EXAMPLES
 Show the dashboard with a five-second refresh:
 .Pp
-.Dl $ zfstop -d 5
+.Dl $ zatop -d 5
 .Pp
 Print the rebuild counters once:
 .Pp
-.Dl $ zfstop -1 -r
+.Dl $ zatop -1 -r
 .Pp
 Include the health of a specific controller:
 .Pp
-.Dl $ zfstop -n nvme0
+.Dl $ zatop -n nvme0
 .Sh SEE ALSO
 .Xr systat 1 ,
 .Xr top 1 ,

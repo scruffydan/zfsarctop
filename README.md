@@ -1,13 +1,13 @@
-# zfstop
+# ZFS ARC Top
 
-A read-only terminal monitor for FreeBSD OpenZFS. See how often RAM and SSD
+`zatop` is a read-only terminal monitor for FreeBSD OpenZFS. See how often RAM and SSD
 cache serve reads, how much memory L2ARC-only headers use, and how much data
 ZFS recovered from persistent cache after a reboot.
 
 The dashboard refreshes every two seconds. This example uses synthetic data.
 
 ```text
-zfstop  12:00:00                                                    FreeBSD 15.2
+zatop  12:00:00                                                     FreeBSD 15.2
 tank ONLINE
 --------------------------------------------------------------------------------
 ARC / RAM                                 L2ARC / SSD
@@ -40,11 +40,11 @@ your usual privilege tool.
 
 ```sh
 sudo pkg install go git
-git clone https://github.com/scruffydan/zfstop.git
-cd zfstop
+git clone https://github.com/scruffydan/zfsarctop.git
+cd zfsarctop
 make
 make test
-./zfstop -1
+./zatop -1
 ```
 
 The last command prints a single report. Check the pool names and cache
@@ -53,12 +53,12 @@ and manual under `/usr/local`.
 
 ```sh
 sudo make install
-zfstop
-man 1 zfstop
+zatop
+man 1 zatop
 ```
 
 For a user-only install, run `make install PREFIX="$HOME/.local"` instead.
-Start it with `~/.local/bin/zfstop`.
+Start it with `~/.local/bin/zatop`.
 
 ## Controls and options
 
@@ -69,11 +69,11 @@ Start it with `~/.local/bin/zfstop`.
 | Q | Quit and restore the terminal |
 
 ```sh
-zfstop -d 5         # refresh every five seconds
-zfstop -1           # print a plain-text snapshot
-zfstop -1 -r        # print persistent cache rebuild counters
-zfstop -n nvme0     # include this controller's SMART readings
-NO_COLOR=1 zfstop   # disable color
+zatop -d 5         # refresh every five seconds
+zatop -1           # print a plain-text snapshot
+zatop -1 -r        # print persistent cache rebuild counters
+zatop -n nvme0     # include this controller's SMART readings
+NO_COLOR=1 zatop   # disable color
 ```
 
 Use `nvmecontrol devlist` to identify a controller. The optional SMART display

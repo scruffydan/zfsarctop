@@ -7,22 +7,22 @@ MAN1DIR = $(DESTDIR)$(PREFIX)/share/man/man1
 
 .PHONY: all test install uninstall clean
 
-all: zfstop
+all: zatop
 
-zfstop: go.mod main.go stats.go view.go
-	$(GO) build -trimpath -buildvcs=false -o zfstop .
+zatop: go.mod main.go stats.go view.go
+	$(GO) build -trimpath -buildvcs=false -o zatop .
 
 test:
 	$(GO) test ./...
 	$(GO) vet ./...
 
-install: zfstop
+install: zatop
 	install -d "$(BINDIR)" "$(MAN1DIR)"
-	install -m 0555 zfstop "$(BINDIR)/zfstop"
-	install -m 0444 zfstop.1 "$(MAN1DIR)/zfstop.1"
+	install -m 0555 zatop "$(BINDIR)/zatop"
+	install -m 0444 zatop.1 "$(MAN1DIR)/zatop.1"
 
 uninstall:
-	rm -f "$(BINDIR)/zfstop" "$(MAN1DIR)/zfstop.1"
+	rm -f "$(BINDIR)/zatop" "$(MAN1DIR)/zatop.1"
 
 clean:
-	rm -f zfstop
+	rm -f zatop
