@@ -16,20 +16,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27.5'
-          cache: false
-      - name: Test and vet
-        run: make test
+      - name: Test the collector and dashboard
+        run: make test CC=clang CFLAGS="-O1 -g -Werror -fsanitize=address,undefined"
       - name: Cross-compile and package FreeBSD/amd64
-        env:
-          CGO_ENABLED: '0'
-          GOOS: freebsd
-          GOARCH: amd64
         run: |
-          go vet ./...
-          make
+          root="$RUNNER_TEMP/freebsd"
+          mkdir -p "$root"
+          curl -fsSL --retry 3 -o "$root/base.txz" \
+            https://download.freebsd.org/releases/amd64/amd64/14.4-RELEASE/base.txz
+          echo "769f60a6eea2938ad6b7943cfbcc17dfaf7d1f7ba59a32b869a00349302df853  $root/base.txz" | sha256sum -c -
+          tar -xJf "$root/base.txz" -C "$root" ./lib ./usr/include ./usr/lib
+          make CC=clang CFLAGS="-Os -Werror -fPIE -fstack-protector-strong" \
+            LDFLAGS="--target=x86_64-unknown-freebsd14.4 --sysroot=$root -fuse-ld=lld -pie -s"
+          readelf -h zatop | grep -F 'UNIX - FreeBSD'
           mkdir -p dist
           tar -czf dist/zatop-freebsd-amd64.tar.gz zatop zatop.1 LICENSE README.md
           cd dist

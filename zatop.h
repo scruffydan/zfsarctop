@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: BSD-2-Clause
+#ifndef ZATOP_H
+#define ZATOP_H
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <time.h>
+
+enum field {
+	SIZE, TARGET, HITS, MISSES, COMPRESSED, UNCOMPRESSED, DEMAND_HITS,
+	DEMAND_MISSES, L2_SIZE, L2_ASIZE, L2_HEADERS, L2_HITS, L2_MISSES,
+	L2_READ, L2_WRITE, RESTORED, BUFFERS, LOWMEM, IO_ERRORS, CKSUM_ERRORS,
+	NFIELDS
+};
+
+struct counter {
+	uint64_t value;
+	bool known;
+};
+
+enum { HISTORY = 30, MAX_WIDTH = 104 };
+
+struct graph {
+	double points[HISTORY];
+	int count;
+};
+
+struct snapshot {
+	struct counter stats[NFIELDS];
+	struct graph reads, writes;
+	uint64_t capacity;
+	char pools[MAX_WIDTH + 2], smart[256];
+	time_t at;
+};
+
+struct collector {
+	struct snapshot data;
+	const char *nvme;
+	double previous, next_pool, next_smart;
+};
+
+struct view {
+	int width, height, delay;
+	bool color, once, paused, rebuild;
+	char system[64];
+};
+
+// Allow room for ANSI escapes, multibyte bars and wrapped SMART data.
+struct screen {
+	char lines[40][256];
+	int count;
+};
+
+double monotime(void);
+char *command(char *const argv[]);
+const char *sample(struct collector *);
+void render(struct screen *, const struct view *, const struct snapshot *);
+
+#endif

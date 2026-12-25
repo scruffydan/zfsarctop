@@ -12,9 +12,8 @@ L2ARC-only headers use, and how much cache ZFS restored after a reboot.
 
 ## Install on FreeBSD
 
-The prebuilt binary runs on FreeBSD/amd64 with OpenZFS. The live dashboard
-has been tested on FreeBSD 15.2. Check that `uname -m` prints `amd64`.
-You don't need Go or root access to try it.
+The prebuilt binary runs on FreeBSD/amd64 with OpenZFS. Check that
+`uname -m` prints `amd64`. You can try it without root access.
 
 ### Download and verify
 
@@ -112,11 +111,12 @@ install, remove `/usr/local/bin/zatop` and `/usr/local/share/man/man1/zatop.1`.
 
 ## Build from source
 
-Build with Go 1.22 or newer and FreeBSD make. The executable uses base system
-commands and has no third-party Go dependencies.
+Build with FreeBSD's base C compiler and make. The monitor uses the base
+system's `sysctl`, `zpool`, `timeout` and optional `nvmecontrol` commands.
+Git is only needed to clone and update the checkout.
 
 ```sh
-sudo pkg install go git
+sudo pkg install git
 git clone https://github.com/scruffydan/zfsarctop.git
 cd zfsarctop
 make test
@@ -135,20 +135,26 @@ original installation.
 
 ## Development
 
-`make test` runs Go tests and vet without a live pool. Fixtures in
-`testdata/` contain synthetic examples. To cross-compile for FreeBSD on x86-64
-and stage the files without installing on the build machine, use a clean
-checkout and run the following commands.
+`make test` checks the collector and dashboard on FreeBSD or Linux without
+a live pool. Fixtures in `testdata/` contain synthetic examples. Live
+sampling requires FreeBSD with OpenZFS.
+
+For a small, stripped executable, run the following in a clean FreeBSD
+checkout. The second command stages the executable and manual under
+`stage/` without installing them system-wide.
 
 ```sh
-GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 make
+make CFLAGS=-Os LDFLAGS=-s
 make install DESTDIR="$PWD/stage" PREFIX=/usr/local
 ```
 
 ### Preparing a download
 
-The **FreeBSD downloads** workflow runs tests and builds a FreeBSD/amd64
-archive. A manual run produces a workflow artifact called `freebsd-amd64`.
+The [FreeBSD downloads workflow](.github/workflows/release.yml) runs the
+tests with sanitizers on Linux. It verifies the FreeBSD 14.4 base archive
+against a pinned SHA-256 digest, then uses its headers and libraries with
+Clang and LLD to cross-compile the stripped FreeBSD/amd64 executable.
+A manual run produces a workflow artifact called `freebsd-amd64`.
 Unzip it to get `zatop-freebsd-amd64.tar.gz` and `SHA256SUMS`.
 
 Pushing a tag such as `v0.1.0` also prepares a **draft** GitHub release with

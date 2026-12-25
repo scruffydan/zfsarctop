@@ -1,20 +1,26 @@
 # SPDX-License-Identifier: BSD-2-Clause
 PREFIX ?= /usr/local
 DESTDIR ?=
-GO ?= go
+CC ?= cc
+CFLAGS ?= -Os
+WARN = -Wall -Wextra -Wpedantic -std=gnu11
 BINDIR = $(DESTDIR)$(PREFIX)/bin
 MAN1DIR = $(DESTDIR)$(PREFIX)/share/man/man1
+COMMON = stats.c view.c
+SOURCES = main.c command.c $(COMMON)
 
 .PHONY: all test install uninstall clean
 
 all: zatop
 
-zatop: go.mod main.go stats.go view.go
-	$(GO) build -trimpath -buildvcs=false -o zatop .
+zatop: $(SOURCES) zatop.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) -o $@ $(SOURCES) -lm
 
-test:
-	$(GO) test ./...
-	$(GO) vet ./...
+zatop.test: tests.c $(COMMON) zatop.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) -o $@ tests.c $(COMMON) -lm
+
+test: zatop.test
+	./zatop.test
 
 install: zatop
 	install -d "$(BINDIR)" "$(MAN1DIR)"
@@ -25,4 +31,4 @@ uninstall:
 	rm -f "$(BINDIR)/zatop" "$(MAN1DIR)/zatop.1"
 
 clean:
-	rm -f zatop
+	rm -f zatop zatop.test
