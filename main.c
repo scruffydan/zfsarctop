@@ -38,8 +38,26 @@ interrupted(void)
 	return quit || suspend_requested;
 }
 
+static void
+leave(const struct termios *saved, const sigset_t *blocked)
+{
+	// Finish the bounded reset even if quit arrives during suspension.
+	sigset_t previous;
+	bool masked = sigprocmask(SIG_BLOCK, blocked, &previous) == 0;
+	if (tcsetattr(STDIN_FILENO, TCSANOW, saved) == -1)
+		fprintf(stderr, "zatop: could not restore terminal settings, run stty sane\n");
+	// A stopped terminal or full pty must not hold up shutdown.
+	struct pollfd output = {.fd = STDOUT_FILENO, .events = POLLOUT};
+	if (poll(&output, 1, 100) > 0 && (output.revents & POLLOUT)) {
+		static const char reset[] = "\033[0m\033[?25h\033[?1049l";
+		(void)write(STDOUT_FILENO, reset, sizeof(reset) - 1);
+	}
+	if (masked)
+		sigprocmask(SIG_SETMASK, &previous, NULL);
+}
+
 static bool
-enter(const struct termios *saved)
+enter(const struct termios *saved, const sigset_t *blocked)
 {
 	struct termios mode = *saved;
 	mode.c_lflag &= ~(ECHO | ICANON);
@@ -50,23 +68,11 @@ enter(const struct termios *saved)
 		return false;
 	static const char start[] = "\033[?1049h\033[?25l";
 	if (write(STDOUT_FILENO, start, sizeof(start) - 1) != sizeof(start) - 1) {
-		tcsetattr(STDIN_FILENO, TCSANOW, saved);
+		// A partial write may already have selected the alternate screen.
+		leave(saved, blocked);
 		return false;
 	}
 	return true;
-}
-
-static void
-leave(const struct termios *saved)
-{
-	if (tcsetattr(STDIN_FILENO, TCSANOW, saved) == -1)
-		fprintf(stderr, "zatop: could not restore terminal settings, run stty sane\n");
-	// A stopped terminal or full pty must not hold up shutdown.
-	struct pollfd output = {.fd = STDOUT_FILENO, .events = POLLOUT};
-	if (poll(&output, 1, 100) > 0 && (output.revents & POLLOUT)) {
-		static const char reset[] = "\033[0m\033[?25h\033[?1049l";
-		(void)write(STDOUT_FILENO, reset, sizeof(reset) - 1);
-	}
 }
 
 static bool
@@ -127,22 +133,22 @@ monitor(struct collector *c, struct view *v)
 
 	struct termios saved;
 	const char *error = NULL;
-	if (tcgetattr(STDIN_FILENO, &saved) == -1 || !enter(&saved)) {
-		error = "cannot set terminal mode";
+	if (tcgetattr(STDIN_FILENO, &saved) == -1 || !enter(&saved, &blocked)) {
+		error = quit ? NULL : "cannot set terminal mode";
 		goto done;
 	}
 	double next = monotime();
 	while (!quit) {
 		if (suspend_requested) {
 			suspend_requested = 0;
-			leave(&saved);
+			leave(&saved, &blocked);
 			if (quit)
 				goto done;
 			int stopped = raise(SIGSTOP);
 			if (quit)
 				goto done;
-			if (stopped || !enter(&saved)) {
-				error = "cannot resume terminal";
+			if (stopped || !enter(&saved, &blocked)) {
+				error = quit ? NULL : "cannot resume terminal";
 				goto done;
 			}
 			if (!v->paused) {
@@ -213,7 +219,7 @@ monitor(struct collector *c, struct view *v)
 			}
 		}
 	}
-	leave(&saved);
+	leave(&saved, &blocked);
 done:
 	sigprocmask(SIG_SETMASK, &original, NULL);
 	return error;
@@ -292,7 +298,10 @@ main(int argc, char **argv)
 		struct sigaction action = {.sa_handler = handle_signal};
 		sigemptyset(&action.sa_mask);
 		for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
-			if (sigaction(signals[i], &action, NULL) == -1) {
+			// Respect nohup and signals ignored by the launching shell.
+			struct sigaction old;
+			if (sigaction(signals[i], NULL, &old) == -1 ||
+			    (old.sa_handler != SIG_IGN && sigaction(signals[i], &action, NULL) == -1)) {
 				perror("zatop: sigaction");
 				return 1;
 			}
