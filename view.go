@@ -89,32 +89,44 @@ func rateText(n float64) string {
 const ioLabelWidth = 7
 
 // The peak covers the full history even when only its newest bars fit.
-func ioRow(name string, points []float64, width, field int, color string) string {
+func ioGraph(name string, points []float64, width, field, height int, color string) []string {
 	barWidth := width - 2*field - ioLabelWidth
 	now, peak := "-", "-"
-	var line strings.Builder
+	bars := make([]strings.Builder, height)
 	if len(points) != 0 {
 		high := slices.Max(points)
 		now, peak = rateText(points[len(points)-1]), rateText(high)
-		levels := []rune("▁▂▃▄▅▆▇█")
+		levels := []rune(" ▁▂▃▄▅▆▇█")
 		for _, n := range points[max(0, len(points)-barWidth):] {
-			if n == 0 {
-				line.WriteByte(' ')
-				continue
+			// Stack eighths of a character from the bottom row up.
+			units := 0
+			if n > 0 {
+				units = int(math.Ceil(n / high * float64(8*height)))
 			}
-			i := int(math.Ceil(n / high * float64(len(levels))))
-			line.WriteRune(levels[i-1])
+			for r := height - 1; r >= 0; r-- {
+				bars[r].WriteRune(levels[min(8, units)])
+				units = max(0, units-8)
+			}
 		}
 	}
-	// Format single-cell glyphs before adding any ANSI escape sequences.
-	row := fmt.Sprintf("%-*s%-*s%*s%*s", ioLabelWidth, name, barWidth, line.String(), field, now, field, peak)
-	if color != "" {
-		return color + row + "\033[0m"
+
+	rows := make([]string, height)
+	for r := range bars {
+		label, current, high := "", "", ""
+		if r == height/2 {
+			label, current, high = name, now, peak
+		}
+		// Pad single-cell glyphs before adding ANSI sequences.
+		row := fmt.Sprintf("%-*s%-*s%*s%*s", ioLabelWidth, label, barWidth, bars[r].String(), field, current, field, high)
+		if color != "" {
+			row = color + row + "\033[0m"
+		}
+		rows[r] = row
 	}
-	return row
+	return rows
 }
 
-func (v view) ioRows(s snapshot, width int) []string {
+func (v view) ioRows(s snapshot, width, available int) []string {
 	// Leave space for all samples when possible, and at least one space
 	// before each rate even at 1023.99 MiB/s.
 	field := min(20, max(14, (width-ioLabelWidth-historyLimit)/2))
@@ -126,11 +138,14 @@ func (v view) ioRows(s snapshot, width int) []string {
 	if v.color {
 		readColor, writeColor = "\033[36m", "\033[33m"
 	}
-	return []string{
-		fmt.Sprintf("%-*s%*s%*s", width-2*field, title, field, "Current", field, "Peak"),
-		ioRow("Read", s.reads, width, field, readColor),
-		ioRow("Write", s.writes, width, field, writeColor),
+	// Reserve the column heading and give both graphs the same height.
+	height := min(3, max(1, (available-1)/2))
+	rows := []string{fmt.Sprintf("%-*s%*s%*s", width-2*field, title, field, "Current", field, "Peak")}
+	rows = append(rows, ioGraph("Read", s.reads, width, field, height, readColor)...)
+	if height > 1 && available >= 2*height+2 {
+		rows = append(rows, "")
 	}
+	return append(rows, ioGraph("Write", s.writes, width, field, height, writeColor)...)
 }
 
 func pair(width int, label, value string) string {
@@ -208,35 +223,44 @@ func (v view) render(s snapshot) string {
 			pair(w, "I/O errors", c.count("l2_rebuild_io_errors")),
 			pair(w, "Log checksum errors", c.count("l2_rebuild_cksum_lb_errors")))
 	} else {
-		if v.once {
-			lines = append(lines, "L2ARC I/O totals", pair(w, "Read", c.bytes("l2_read_bytes")), pair(w, "Write", c.bytes("l2_write_bytes")))
-		} else {
-			lines = append(lines, v.ioRows(s, w)...)
-		}
+		var smart []string
 		text := s.smart
 		for len(text) > w {
 			split := strings.LastIndexByte(text[:w], ' ')
 			if split <= 0 {
 				split = w
 			}
-			lines = append(lines, text[:split])
+			smart = append(smart, text[:split])
 			text = strings.TrimSpace(text[split:])
 		}
 		if text != "" {
-			lines = append(lines, text)
+			smart = append(smart, text)
 		}
+		if v.once {
+			lines = append(lines, "L2ARC I/O totals", pair(w, "Read", c.bytes("l2_read_bytes")), pair(w, "Write", c.bytes("l2_write_bytes")))
+		} else {
+			available := v.height - len(lines) - len(smart) - 2 // footer and rule
+			lines = append(lines, v.ioRows(s, w, available)...)
+		}
+		lines = append(lines, smart...)
 	}
 	if v.once {
 		return strings.Join(lines, "\n")
 	}
-	action, mode := "pause", "rebuild"
+	action, mode := "pause", "rebuild stats"
 	if v.paused {
 		action = "resume"
 	}
 	if v.rebuild {
 		mode = "I/O"
 	}
-	lines = append(lines, rule, "Space "+action+"   R "+mode+"   Q quit")
+	key := func(name string) string {
+		if v.color {
+			return "\033[1m" + name + "\033[0m"
+		}
+		return name
+	}
+	lines = append(lines, rule, key("Space")+" "+action+"   "+key("R")+" "+mode+"   "+key("Q")+" quit")
 	if len(lines) > v.height {
 		return "Resize terminal or use -1"
 	}

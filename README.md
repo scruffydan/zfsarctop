@@ -21,11 +21,16 @@ Logical size                 15.00 GiB    Logical size                 96.00 GiB
 Demand data hits                94.00%    L2-only headers              48.00 MiB
 --------------------------------------------------------------------------------
 L2ARC I/O   2s intervals                             Current                Peak
-Read     ▁▂▄█▆▄▂▁   ▁▂▄▇▆▃▁   ▁▃▂▁  ▁             1.00 MiB/s          8.00 MiB/s
-Write  ▁▂▃▂▂▄▅▄█▇▅▃▂▁ ▁ ▁▂▃▁   ▂▁▂▁ ▂             2.00 MiB/s          8.00 MiB/s
+            █▂         ▅▂
+Read       ▄██▄       ▄██▁     ▁                  1.00 MiB/s          8.00 MiB/s
+         ▃▆████▆▃   ▃▆████▃   ▃█▆▃  ▃
+
+               █▅
+Write    ▁  ▄▇▄██▇▁       ▁                       2.00 MiB/s          8.00 MiB/s
+       ▃▆█▆▆███████▆▃ ▃ ▃▆█▃   ▆▃▆▃ ▆
 nvme0  31.9 C   Wear 2%   Spare 100%   Media errors 0
 --------------------------------------------------------------------------------
-Space pause   R rebuild   Q quit
+Space pause   R rebuild stats   Q quit
 ```
 
 ## Install on FreeBSD
@@ -64,9 +69,9 @@ Start it with `~/.local/bin/zatop`.
 
 | Key | Action |
 | --- | --- |
-| Space | Pause or resume sampling |
-| R | Switch between I/O activity and rebuild counters |
-| Q | Quit and restore the terminal |
+| **Space** | Pause or resume sampling |
+| **R** | Switch between I/O activity and rebuild statistics |
+| **Q** | Quit and restore the terminal |
 
 ```sh
 zatop -d 5         # refresh every five seconds
@@ -89,9 +94,10 @@ continues without those readings. The program never invokes sudo.
   allocated bytes and combined cache device capacity across imported pools.
   L2-only header memory excludes headers shared with ARC.
 - The cyan **Read** and yellow **Write** graphs show L2ARC traffic. The
-  newest interval is on the right. Blank spaces mark idle intervals. Blocks from
-  `▁` to `█` show increasing activity. Use a UTF-8 terminal for the graphs.
-- **Current** is the rate since the previous sample. Each row scales to
+  newest interval is on the right. Blank spaces mark idle intervals. Each graph
+  uses three rows and shrinks to two or one in shorter terminals. Taller bars
+  indicate higher rates. Use a UTF-8 terminal for the graphs.
+- **Current** is the rate since the previous sample. Each graph scales to
   its own **Peak** over the last 30 intervals (about a minute by default).
   Narrow windows hide older bars without changing the peak. A dash means
   no rate is available yet. A single report (`-1`) shows cumulative bytes.

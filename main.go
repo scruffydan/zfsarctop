@@ -139,7 +139,7 @@ func run() error {
 	flag.Usage = func() {
 		fmt.Fprintln(flag.CommandLine.Output(), "Usage: zatop [-1] [-h] [-r] [-d seconds] [-n controller]")
 		flag.PrintDefaults()
-		fmt.Fprintln(flag.CommandLine.Output(), "Keys: Space pause/resume, R rebuild/I/O, Q quit")
+		fmt.Fprintln(flag.CommandLine.Output(), "Keys: Space pause/resume, R toggle rebuild stats, Q quit")
 	}
 	flag.Parse()
 	if flag.NArg() != 0 || v.delay < 1 || v.delay > 60 {
