@@ -129,6 +129,34 @@ GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 make
 make install DESTDIR="$PWD/stage" PREFIX=/usr/local
 ```
 
+## Preparing a download
+
+The **FreeBSD downloads** workflow runs tests and builds a FreeBSD/amd64
+archive. A manual run produces a workflow artifact called `freebsd-amd64`.
+Unzip it to get `zatop-freebsd-amd64.tar.gz` and `SHA256SUMS`.
+
+Pushing a tag such as `v0.1.0` also prepares a **draft** GitHub release with
+both files. A tag with a suffix such as `v0.1.0-rc.1` marks the draft as a
+prerelease. Review the draft and test the build on FreeBSD before publishing.
+
+To verify and try the download on FreeBSD, put both files in a new directory,
+then run the following commands there.
+
+```sh
+sha256sum -c SHA256SUMS &&
+tar -xzf zatop-freebsd-amd64.tar.gz &&
+./zatop -1
+```
+
+To install the verified binary and manual without installing Go, run these
+commands from the extraction directory.
+
+```sh
+sudo install -d /usr/local/bin /usr/local/share/man/man1
+sudo install -m 0555 zatop /usr/local/bin/zatop
+sudo install -m 0444 zatop.1 /usr/local/share/man/man1/zatop.1
+```
+
 ## License
 
 [BSD 2-Clause](LICENSE)
