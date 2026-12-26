@@ -71,6 +71,12 @@ Quit.
 The dashboard expects blocking terminal output.
 Quitting or suspending can wait for queued output to drain.
 If Ctrl-S pauses output, press Ctrl-Q to resume.
+.Pp
+Each probe has a four-second timeout.
+When interrupted,
+.Nm
+signals the probe's process group and waits briefly for cleanup.
+A process stuck in kernel I/O may outlive the dashboard.
 .Sh DISPLAY
 The ARC bar shows the current size relative to its adaptive target.
 The L2ARC bar shows allocated space relative to combined cache capacity
@@ -84,10 +90,12 @@ It shows a dash on the first sample, after resuming, when there were
 no lookups, or when a counter reset.
 The Total value uses cumulative counts.
 Single reports show only the cumulative hit rate for each cache.
-Missing L2ARC counters produce a dash for the affected rates.
 If the ARC size, hit count or miss count is unavailable,
 .Nm
 exits with an error.
+Other missing counters produce a dash for the affected values.
+If the size is known but the target or capacity is missing, the bar shows
+.Dq Capacity unavailable .
 .Pp
 L2-only headers count memory for entries tracked solely by L2ARC.
 This excludes shared ARC headers.

@@ -9,6 +9,15 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+// Collect exited children and report whether any matching child is still alive.
+static bool reap(pid_t target) {
+	pid_t child;
+	do {
+		child = waitpid(target, NULL, WNOHANG);
+	} while (child > 0 || (child == -1 && errno == EINTR));
+	return child == 0;
+}
+
 // Capture base-system commands without a shell, including for privileged SMART
 // reads. The caller owns the returned buffer. A failed or empty result is NULL.
 char *command(char *const argv[]) {
@@ -17,6 +26,8 @@ char *command(char *const argv[]) {
 		errno = EINTR;
 		return NULL;
 	}
+	// Probes run serially. A child from before suspension may have exited late.
+	reap(-1);
 	if (pipe(fds) == -1)
 		return NULL;
 	pid_t pid = fork();
@@ -60,23 +71,23 @@ char *command(char *const argv[]) {
 	int status;
 	pid_t result;
 	do {
-		if (interrupted())
+		bool cancel = interrupted();
+		if (cancel)
 			kill(-pid, SIGKILL);
-		result = waitpid(pid, &status, 0);
+		result = waitpid(pid, &status, cancel ? WNOHANG : 0);
 	} while (result == -1 && errno == EINTR);
 	int code = result > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 	if (ok && code == 0 && !interrupted())
 		return text;
 	free(text);
 	if (interrupted()) {
-		// After timeout exits, only signal a group we still have a child in.
-		do {
-			result = waitpid(-pid, NULL, WNOHANG);
-			if (result == 0) {
+		// A child stuck in kernel I/O may not act on SIGKILL immediately.
+		// Only signal a group we still have a child in, then allow 0.5s to exit.
+		for (int i = 0; reap(-pid) && i < 50; i++) {
+			if (!i)
 				kill(-pid, SIGKILL);
-				result = waitpid(-pid, NULL, 0);
-			}
-		} while (result > 0 || errno == EINTR);
+			usleep(10000);
+		}
 		errno = EINTR;
 	} else if (result > 0) {
 		switch (code) {
