@@ -13,7 +13,8 @@ enum field {
 	NFIELDS
 };
 
-enum { HISTORY = 30, MAX_WIDTH = 104 };
+enum { HISTORY = 120, GRAPH_LABEL = 7, RATE_WIDTH = 14,
+    MAX_WIDTH = GRAPH_LABEL + 2 * HISTORY + 2 * RATE_WIDTH };
 struct counter { uint64_t value; bool known; };
 struct graph { double points[HISTORY]; int count; };
 
@@ -37,9 +38,10 @@ struct view {
 	char system[64];
 };
 
-// Allow room for ANSI escapes, multibyte bars and wrapped SMART data.
+// Each sample can add four UTF-8 bytes beyond its two columns and a
+// five-byte intensity change. Leave space for the row color and reset.
 struct screen {
-	char lines[40][256];
+	char lines[40][MAX_WIDTH + 9 * HISTORY + 16];
 	int count;
 };
 

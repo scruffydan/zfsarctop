@@ -217,6 +217,33 @@ test_graphs(void)
 	CHECK(line && strstr(line, "1.00 KiB/s") && strstr(line, "<1 B/s"));
 	line = find(&out, "█▁▁█▁");
 	CHECK(line && strstr(line, "0 B/s"));
+	v.color = true;
+	v.width = 94;
+	render(&out, &v, &s);
+	CHECK(find(&out, "█\033[2m▁▁\033[22m█\033[2m▁\033[22m"));
+	v.width = 95;
+	render(&out, &v, &s);
+	CHECK(find(&out, "██\033[2m▁▁▁▁\033[22m██\033[2m▁▁\033[22m"));
+	v.color = false;
+	render(&out, &v, &s);
+	CHECK(find(&out, "▁▁▂▂██▄▄▂▂") && !find(&out, "\033"));
+	// At 104 columns the plot fits 34 double bars or 69 single bars.
+	v.width = 104;
+	s.reads.count = 34;
+	render(&out, &v, &s);
+	CHECK(find(&out, "██▁▁▁▁██▁▁"));
+	s.reads.count = 35;
+	render(&out, &v, &s);
+	CHECK(find(&out, "█▁▁█▁"));
+	s.reads = (struct graph){{1}, 69};
+	render(&out, &v, &s);
+	CHECK(find(&out, "Read   █"));
+	s.reads.count++;
+	render(&out, &v, &s);
+	CHECK(find(&out, "Read   ▁"));
+	v.width++;
+	render(&out, &v, &s);
+	CHECK(find(&out, "Read   █"));
 	s.reads = (struct graph){{8192}, HISTORY};
 	s.writes = (struct graph){{1, 2}, 2};
 	v.width = 40;
@@ -253,12 +280,15 @@ test_graphs(void)
 		CHECK(bars == 2 * sizes[i][2] && out.count <= v.height);
 	}
 
-	for (int i = 0; i < HISTORY; i++)
+	// Alternating idle and active writes maximize intensity changes in a row.
+	for (int i = 0; i < HISTORY; i++) {
 		s.reads.points[i] = 1023.99 * 1024 * 1024;
-	s.reads.count = HISTORY;
-	s.writes = s.reads;
+		s.writes.points[i] = i % 2 ? 0 : s.reads.points[i];
+	}
+	s.reads.count = s.writes.count = HISTORY;
 	v.delay = 60;
 	for (v.width = 40; v.width <= MAX_WIDTH; v.width++) {
+		v.height = v.width < 76 ? 21 : 18;
 		for (int color = 0; color <= 1; color++) {
 			v.color = color;
 			render(&out, &v, &s);

@@ -105,13 +105,17 @@ L2ARC counter samples.
 The cyan read graph and yellow write graph show the newest interval
 on the right.
 The lowest block marks zero traffic.
+With color enabled, terminals that support faint text dim this block.
 Any positive rate rises above this baseline.
 Unsampled intervals stay blank.
+At 95 columns or wider, each sample spans two columns while both histories fit.
+The bars narrow to one column before older samples scroll off.
 Taller bars indicate higher rates in a UTF-8 terminal.
 Each graph uses up to three rows, depending on the terminal height.
 The Current column shows the most recent interval.
-Each graph scales independently to its Peak over the last 30 intervals,
-even when the terminal is too narrow to show all 30 samples.
+Each graph scales independently to its Peak over the last 120 intervals,
+including any samples hidden by a narrow terminal.
+At 155 columns all 120 samples fit.
 A dash denotes a missing value or a rate without enough samples.
 .Sh ENVIRONMENT
 .Bl -tag -width "NO_COLOR"

@@ -142,11 +142,13 @@ Use `-1 -r` to see rebuild counters instead.
   L2-only header memory excludes headers shared with ARC.
 - The cyan **Read** and yellow **Write** graphs show L2ARC traffic. The
   newest interval is on the right. The lowest block (`▁`) means `0 B/s`.
-  Any traffic rises above it. Unsampled intervals stay blank. Each graph
-  uses three rows and shrinks to two or one in shorter terminals. Taller bars
-  indicate higher rates.
+  It appears dimmer on terminals that support faint text when color is on.
+  Any traffic rises above it. Unsampled intervals stay blank. At 95 columns
+  or wider, bars span two columns while both histories fit. They narrow to
+  one column before older samples scroll off. Each graph uses up to three rows.
 - **Current** is the rate since the previous sample. Each graph scales to
-  its own **Peak** over the last 30 intervals (about a minute by default).
+  its own **Peak** over up to 120 intervals (four minutes by default).
+  A 104-column terminal shows up to 69 intervals. At 155 columns all 120 fit.
   Narrow windows hide older bars without changing the peak. A dash means
   no rate is available yet.
 - Pool health and cache capacity refresh every ten seconds at most. SMART

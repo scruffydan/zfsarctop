@@ -11,7 +11,7 @@ static int clamp(int n, int low, int high) {
 }
 
 // Return formatted fields by value so a row can use several at once.
-struct text { char str[128]; };
+struct text { char str[MAX_WIDTH + 1]; };
 
 static struct text __attribute__((format(printf, 1, 2)))
 format(const char *fmt, ...) {
@@ -133,12 +133,10 @@ static struct text rate_text(double n) {
 	return n > 0 && n < 1 ? format("<1 B/s") : format("%s/s", bytes(n).str);
 }
 
-enum { LABEL = 7 };
-
 static void graph(struct screen *out, const struct graph *g, const char *name,
-    int width, int field, int height, const char *color) {
+    int columns, int step, int height, const char *color) {
 	static const char *const levels[] = {" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
-	int bars = width - 2 * field - LABEL;
+	int bars = columns / step;
 	int first = g->count > bars ? g->count - bars : 0;
 	double peak = 0;
 	// The scale includes older samples hidden by a narrow terminal.
@@ -148,35 +146,47 @@ static void graph(struct screen *out, const struct graph *g, const char *name,
 	struct text current = g->count ? rate_text(g->points[g->count - 1]) : format("-");
 	struct text high = g->count ? rate_text(peak) : format("-");
 	for (int r = 0; r < height; r++) {
-		char chart[3 * HISTORY + 1] = "";
+		char chart[sizeof(out->lines[0])] = "", *p = chart;
+		bool dim = false;
 		for (int i = first; i < g->count; i++) {
 			// Reserve the lowest block for zero so every sample shares a baseline.
 			int units = g->points[i] == 0 ? 1 :
 			    clamp((int)ceil(g->points[i] / peak * 8 * height), 2, 8 * height);
 			int level = clamp(units - 8 * (height - r - 1), 0, 8);
-			strcat(chart, levels[level]);
+			bool idle = *color && r == height - 1 && g->points[i] == 0;
+			if (idle != dim) {
+				p = stpcpy(p, idle ? "\033[2m" : "\033[22m");
+				dim = idle;
+			}
+			for (int j = 0; j < step; j++)
+				p = stpcpy(p, levels[level]);
 		}
+		if (dim)
+			strcpy(p, "\033[22m");
 		bool middle = r == height / 2;
-		int padding = bars - (g->count - first);
-		row(out, "%s%-*s%s%*s%*s%*s%s", color, LABEL, middle ? name : "",
-		    chart, padding, "", field, middle ? current.str : "",
-		    field, middle ? high.str : "", *color ? "\033[0m" : "");
+		int padding = columns - step * (g->count - first);
+		row(out, "%s%-*s%s%*s%*s%*s%s", color, GRAPH_LABEL, middle ? name : "",
+		    chart, padding, "", RATE_WIDTH, middle ? current.str : "",
+		    RATE_WIDTH, middle ? high.str : "", *color ? "\033[0m" : "");
 	}
 }
 
 static void io_rows(struct screen *out, const struct view *v, const struct snapshot *s,
     int width, int available) {
-	int field = clamp((width - LABEL - HISTORY) / 2, 14, 20);
-	int title_width = width - 2 * field;
+	// Keep both timelines aligned. Widen bars only if all samples still fit.
+	int count = s->reads.count > s->writes.count ? s->reads.count : s->writes.count;
+	int title_width = width - 2 * RATE_WIDTH;
+	int columns = title_width - GRAPH_LABEL;
+	int step = columns >= 60 && columns >= 2 * count ? 2 : 1;
 	struct text title = format("L2ARC I/O   %ds intervals", v->delay);
 	if ((int)strlen(title.str) > title_width)
 		title = format("L2ARC  %ds", v->delay);
-	row(out, "%-*s%*s%*s", title_width, title.str, field, "Current", field, "Peak");
+	row(out, "%-*s%*s%*s", title_width, title.str, RATE_WIDTH, "Current", RATE_WIDTH, "Peak");
 	int height = clamp((available - 1) / 2, 1, 3);
-	graph(out, &s->reads, "Read", width, field, height, v->color ? "\033[36m" : "");
+	graph(out, &s->reads, "Read", columns, step, height, v->color ? "\033[36m" : "");
 	if (height > 1 && available >= 2 * height + 2)
 		row(out, "%s", "");
-	graph(out, &s->writes, "Write", width, field, height, v->color ? "\033[33m" : "");
+	graph(out, &s->writes, "Write", columns, step, height, v->color ? "\033[33m" : "");
 }
 
 static int smart_rows(struct screen *out, const char *p, int width) {
