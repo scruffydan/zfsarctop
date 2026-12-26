@@ -262,7 +262,7 @@ static int usage(int status) {
 int main(int argc, char **argv) {
 	struct view v = {.width = 80, .height = 24, .delay = 2};
 	struct collector c = {0};
-	// Go accepted either one or two dashes and explicit boolean values.
+	// Accept either one or two dashes and explicit boolean values.
 	static const struct option options[] = {
 		{"1", optional_argument, NULL, '1'}, {"r", optional_argument, NULL, 'r'},
 		{"d", required_argument, NULL, 'd'}, {"n", required_argument, NULL, 'n'},
@@ -287,7 +287,7 @@ int main(int argc, char **argv) {
 			    !strcmp(optarg, "false") || !strcmp(optarg, "False") || !strcmp(optarg, "FALSE"))
 				*flag = false;
 			else
-				return usage(1);
+				errx(1, "expected true or false for -%c", opt);
 			break;
 		}
 		case 'd': {

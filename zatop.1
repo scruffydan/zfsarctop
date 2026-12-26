@@ -28,7 +28,9 @@ This is the default when input or output is redirected or
 .Ev TERM
 is set to
 .Dq dumb .
-The report shows cumulative byte counts in place of rates.
+The report shows cumulative L2ARC byte counts unless
+.Fl r
+selects rebuild counters.
 .It Fl d Ar seconds
 Refresh every 1 to 60 seconds.
 The default is 2.
@@ -77,11 +79,15 @@ Pool status and capacity are sampled at most once every 10 seconds.
 SMART data is sampled at most once per minute.
 .Pp
 Each cache's hit rate is its hits divided by its hits plus misses.
-Now uses the changes since the previous sample.
+The Now value uses the changes since the previous sample.
 It shows a dash on the first sample, after resuming, when there were
-no lookups, or when a counter was missing or reset.
-Total uses cumulative counts and is the only hit rate shown for each
-cache in a single report.
+no lookups, or when a counter reset.
+The Total value uses cumulative counts.
+Single reports show only the cumulative hit rate for each cache.
+Missing L2ARC counters produce a dash for the affected rates.
+If the ARC size, hit count or miss count is unavailable,
+.Nm
+exits with an error.
 .Pp
 L2-only headers count memory for entries tracked solely by L2ARC.
 This excludes shared ARC headers.

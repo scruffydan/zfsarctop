@@ -119,11 +119,15 @@ hits divided by the sum of its hits and misses.
 | **Hits / misses** | The cumulative counts behind **Total**. |
 
 **Now** shows a dash on the first sample, after resuming, when a cache had
-no lookups, or when a counter was missing or reset. If lookups occurred
-and all missed, the rate is **0.00%**.
+no lookups, or when a counter reset. If lookups occurred and all missed,
+the rate is **0.00%**.
+
+Missing L2ARC counters show a dash (`-`) for the affected rates. If the ARC
+size, hit count or miss count is unavailable, `zatop` exits with an error.
 
 With `-1`, redirected input or output, or `TERM=dumb`, `zatop` prints one
-report with cumulative hit rates and byte counts.
+report with cumulative hit rates. It shows L2ARC byte totals by default.
+Use `-1 -r` to see rebuild counters instead.
 
 ### Capacity and activity
 
@@ -155,9 +159,9 @@ FreeBSD's base C compiler and `make` are enough to build `zatop`. The
 monitor uses the base system's `sysctl`, `zpool`, `timeout` and optional
 `nvmecontrol` commands.
 
-Clone the repository with Git or download and unpack the source ZIP from
-GitHub's **Code** menu. Run these commands in the directory containing the
-`Makefile`.
+Clone the [repository](https://github.com/scruffydan/zfsarctop) with Git
+or download and unpack the source ZIP from GitHub's **Code** menu. Run
+these commands in the directory containing the `Makefile`.
 
 ```sh
 make test
