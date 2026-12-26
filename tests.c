@@ -213,9 +213,9 @@ test_graphs(void)
 	};
 	struct screen out;
 	render(&out, &v, &s);
-	const char *line = find(&out, "▁█▄▁");
+	const char *line = find(&out, ".▁█▄▁");
 	CHECK(line && strstr(line, "1.00 KiB/s") && strstr(line, "<1 B/s"));
-	line = find(&out, "█  █ ");
+	line = find(&out, "█..█.");
 	CHECK(line && strstr(line, "0 B/s"));
 	s.reads = (struct graph){{8192}, HISTORY};
 	s.writes = (struct graph){{1, 2}, 2};
@@ -232,10 +232,11 @@ test_graphs(void)
 	int mid = 0;
 	while (mid < out.count && strncmp(out.lines[mid], "Read", 4))
 		mid++;
-	CHECK(mid > 0 && mid + 4 < out.count);
+	CHECK(mid > 0 && mid + 5 < out.count);
 	CHECK(strstr(out.lines[mid - 1], "   █") && strstr(out.lines[mid], "Read     ▄█"));
-	CHECK(strstr(out.lines[mid + 1], " ▁██") && !*out.lines[mid + 2]);
+	CHECK(strstr(out.lines[mid + 1], ".▁██") && !*out.lines[mid + 2]);
 	CHECK(strstr(out.lines[mid + 4], "Write") && strstr(out.lines[mid + 4], "0 B/s"));
+	CHECK(strstr(out.lines[mid + 5], ".. "));
 
 	s.reads = s.writes = (struct graph){{1}, 1};
 	const int sizes[][3] = {{80,18,1}, {80,20,2}, {80,22,3}, {80,24,3}, {40,24,2}};
