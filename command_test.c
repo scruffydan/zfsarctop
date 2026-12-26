@@ -30,20 +30,24 @@ interrupted(void)
 int
 main(int argc, char **argv)
 {
-	if (argc == 2) {
+	if (argc > 1) {
 		// A tty-generated Ctrl-Z must not stop the probe alongside zatop.
 		if (getpgrp() != getpid())
 			return 1;
 		if (!strcmp(argv[1], "signal"))
 			raise(SIGKILL);
 		if (!strcmp(argv[1], "interrupt")) {
+			// Never signal an unsuspecting shell if invoked directly.
+			pid_t parent = getppid();
+			if (argc != 3 || parent <= 1 || strtol(argv[2], NULL, 10) != parent)
+				return 1;
 			// Simulate timeout and a still-running child in its group.
 			pid_t child = fork();
 			if (child < 0)
 				return 1;
 			alarm(5);
 			if (child)
-				kill(getppid(), SIGUSR1);
+				kill(parent, SIGUSR1);
 			pause();
 			return 1;
 		}
@@ -72,6 +76,7 @@ main(int argc, char **argv)
 		return 1;
 	}
 #ifdef __FreeBSD__
+	// Only FreeBSD adopts the grandchild in this test.
 	if (procctl(P_PID, 0, PROC_REAP_ACQUIRE, NULL) == -1 && errno != EBUSY)
 		err(1, "procctl");
 #endif
@@ -79,7 +84,9 @@ main(int argc, char **argv)
 	sigemptyset(&action.sa_mask);
 	if (sigaction(SIGUSR1, &action, NULL) == -1)
 		err(1, "sigaction");
-	out = command((char *[]){argv[0], "interrupt", NULL});
+	char pid[32];
+	snprintf(pid, sizeof(pid), "%ld", (long)getpid());
+	out = command((char *[]){argv[0], "interrupt", pid, NULL});
 	if (out || errno != EINTR || waitpid(-1, NULL, WNOHANG) != -1 || errno != ECHILD)
 		errx(1, "interrupted probe left children or returned the wrong error");
 	puts("command tests passed");

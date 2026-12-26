@@ -69,9 +69,14 @@ char *command(char *const argv[]) {
 		return text;
 	free(text);
 	if (interrupted()) {
-		// Killing timeout can leave its children for us to reap.
-		while (waitpid(-pid, NULL, 0) > 0 || errno == EINTR)
-			continue;
+		// After timeout exits, only signal a group we still have a child in.
+		do {
+			result = waitpid(-pid, NULL, WNOHANG);
+			if (result == 0) {
+				kill(-pid, SIGKILL);
+				result = waitpid(-pid, NULL, 0);
+			}
+		} while (result > 0 || errno == EINTR);
 		errno = EINTR;
 	} else if (result > 0) {
 		switch (code) {

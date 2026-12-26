@@ -188,15 +188,18 @@ static const char *run(struct collector *c, struct view *v) {
 				next = monotime();
 			}
 			error = sample(c);
+			// A suspend request can interrupt a later probe after ARC was sampled.
+			if (!error) {
+				next += v->delay;
+				if (next < monotime())
+					next = monotime() + v->delay;
+			}
 			if (interrupted()) {
 				error = NULL;
 				continue;
 			}
 			if (error)
 				break;
-			next += v->delay;
-			if (next < monotime())
-				next = monotime() + v->delay;
 		}
 		struct winsize ws;
 		if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col && ws.ws_row) {
