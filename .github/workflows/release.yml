@@ -20,13 +20,14 @@ jobs:
         run: make test CC=clang CFLAGS="-O1 -g -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined"
       - name: Cross-compile and package FreeBSD/amd64
         run: |
+          version=15.2
           root="$RUNNER_TEMP/freebsd"
           mkdir -p "$root"
           curl -fsSL --retry 3 -o "$root/base.txz" \
-            https://download.freebsd.org/releases/amd64/amd64/14.4-RELEASE/base.txz
-          echo "769f60a6eea2938ad6b7943cfbcc17dfaf7d1f7ba59a32b869a00349302df853  $root/base.txz" | sha256sum -c -
+            "https://download.freebsd.org/releases/amd64/amd64/${version}-RELEASE/base.txz"
+          echo "832a89c513861f73a8e5c13ef36be481dc06e4d3375c82c306ec76c239437a17  $root/base.txz" | sha256sum -c -
           tar -xJf "$root/base.txz" -C "$root" ./lib ./usr/include ./usr/lib
-          make CC="clang --target=x86_64-unknown-freebsd14.4 --sysroot=$root" \
+          make CC="clang --target=x86_64-unknown-freebsd${version} --sysroot=$root" \
             CFLAGS="-Os -Werror -fPIE -fstack-protector-strong" \
             LDFLAGS="-fuse-ld=lld -pie -s"
           readelf -h zatop | grep -F 'UNIX - FreeBSD'

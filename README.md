@@ -18,9 +18,8 @@ that interval and **25%** overall.
 
 ## Install on FreeBSD
 
-The prebuilt executable uses FreeBSD 14.4 system libraries and needs no
-extra runtime packages. We tested the live dashboard on FreeBSD 15.2 with
-OpenZFS. Check that `uname -m` prints `amd64`. On older releases or other
+Use `zatop` on FreeBSD 15.2 with OpenZFS. The prebuilt executable needs no
+extra runtime packages. Check that `uname -m` prints `amd64`. For other
 architectures, [build from source](#build-from-source).
 
 ### Download and verify
@@ -209,7 +208,7 @@ make install DESTDIR="$PWD/stage" PREFIX=/usr/local
 ### Preparing a download
 
 The [FreeBSD downloads workflow](.github/workflows/release.yml) runs the
-tests with sanitizers on Linux. It verifies the FreeBSD 14.4 base archive
+tests with sanitizers on Linux. It verifies the FreeBSD 15.2 base archive
 against a pinned SHA-256 digest, then uses its headers and libraries with
 Clang and LLD to cross-compile the stripped FreeBSD/amd64 executable.
 A manual run produces a workflow artifact called `freebsd-amd64`.
