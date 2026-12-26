@@ -13,17 +13,9 @@ enum field {
 	NFIELDS
 };
 
-struct counter {
-	uint64_t value;
-	bool known;
-};
-
 enum { HISTORY = 30, MAX_WIDTH = 104 };
-
-struct graph {
-	double points[HISTORY];
-	int count;
-};
+struct counter { uint64_t value; bool known; };
+struct graph { double points[HISTORY]; int count; };
 
 struct snapshot {
 	struct counter stats[NFIELDS];

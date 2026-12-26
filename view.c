@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include "zatop.h"
 
-#include <inttypes.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
-static int
-clamp(int n, int low, int high)
-{
+static int clamp(int n, int low, int high) {
 	return n < low ? low : n > high ? high : n;
 }
 
@@ -17,8 +14,7 @@ clamp(int n, int low, int high)
 struct text { char str[128]; };
 
 static struct text __attribute__((format(printf, 1, 2)))
-format(const char *fmt, ...)
-{
+format(const char *fmt, ...) {
 	struct text t;
 	va_list ap;
 	va_start(ap, fmt);
@@ -28,8 +24,7 @@ format(const char *fmt, ...)
 }
 
 static void __attribute__((format(printf, 2, 3)))
-row(struct screen *out, const char *fmt, ...)
-{
+row(struct screen *out, const char *fmt, ...) {
 	if (out->count >= (int)(sizeof(out->lines) / sizeof(out->lines[0])))
 		return;
 	va_list ap;
@@ -38,68 +33,46 @@ row(struct screen *out, const char *fmt, ...)
 	va_end(ap);
 }
 
-static struct text
-bytes(double n)
-{
-	const char *units[] = {"KiB", "MiB", "GiB", "TiB", "PiB", "EiB"};
-	if (n < 1024)
-		return format("%.0f B", n);
-	for (int i = 0; i < 6; i++) {
-		n /= 1024;
-		if (n < 1024)
-			return format("%.2f %s", n, units[i]);
+static struct text scaled(double n, int base, const char *const units[]) {
+	int i = 0;
+	while (n >= base && units[i]) {
+		n /= base;
+		i++;
 	}
-	return format("-");
+	return units[i] ? format("%.*f%s", i ? 2 : 0, n, units[i]) : format("-");
 }
 
-static struct text
-size_text(struct counter c)
-{
+static struct text bytes(double n) {
+	static const char *const units[] = {" B", " KiB", " MiB", " GiB", " TiB", " PiB", " EiB", NULL};
+	return scaled(n, 1024, units);
+}
+
+static struct text size_text(struct counter c) {
 	return c.known ? bytes(c.value) : format("-");
 }
 
-static struct text
-count(struct counter c)
-{
-	if (!c.known)
-		return format("-");
-	if (c.value < 1000)
-		return format("%" PRIu64, c.value);
-	double n = c.value;
-	for (const char *u = "kMGTPE"; *u; u++) {
-		n /= 1000;
-		if (n < 1000)
-			return format("%.2f%c", n, *u);
-	}
-	return format("-");
+static struct text count(struct counter c) {
+	static const char *const units[] = {"", "k", "M", "G", "T", "P", "E", NULL};
+	return c.known ? scaled(c.value, 1000, units) : format("-");
 }
 
-static struct text
-hits(struct counter h, struct counter m)
-{
+static struct text hits(struct counter h, struct counter m) {
 	if (!h.known || !m.known || (!h.value && !m.value))
 		return format("-");
 	return format("%.2f%%", 100.0 * h.value / ((double)h.value + m.value));
 }
 
-static struct text
-ratio(struct counter a, struct counter b)
-{
+static struct text ratio(struct counter a, struct counter b) {
 	if (!a.known || !b.known || !b.value)
 		return format("-");
 	return format("%.2fx", (double)a.value / b.value);
 }
 
-static struct text
-pair(int width, const char *label, struct text value)
-{
-	int space = width - (int)strlen(label);
-	return format("%s%*s", label, space, value.str);
+static struct text pair(int width, const char *label, struct text value) {
+	return format("%s%*s", label, width - (int)strlen(label), value.str);
 }
 
-static struct text
-meter(int width, struct counter used, uint64_t total)
-{
+static struct text meter(int width, struct counter used, uint64_t total) {
 	if (!used.known)
 		return format("-");
 	if (!total)
@@ -113,16 +86,13 @@ meter(int width, struct counter used, uint64_t total)
 	return format("[%.*s] %6.1f%%", length, bar, 100 * fraction);
 }
 
-static void
-panels(struct screen *out, const struct view *v, const struct snapshot *s, int width)
-{
+static void panels(struct screen *out, const struct view *v, const struct snapshot *s, int width) {
 	const struct counter *c = s->stats;
 	bool wide = width >= 76;
 	int w = wide ? (width - 4) / 2 : width;
 	struct text panel[][2] = {
 		{format("ARC / RAM"), format("L2ARC / SSD")},
-		{meter(w, c[SIZE], c[TARGET].value),
-		    meter(w, c[L2_ASIZE], s->capacity)},
+		{meter(w, c[SIZE], c[TARGET].value), meter(w, c[L2_ASIZE], s->capacity)},
 		{pair(w, "Size", size_text(c[SIZE])), pair(w, "Size", size_text(c[L2_ASIZE]))},
 		{pair(w, "Target", size_text(c[TARGET])),
 		    pair(w, "Capacity", s->capacity ? bytes(s->capacity) : format("-"))},
@@ -152,27 +122,24 @@ panels(struct screen *out, const struct view *v, const struct snapshot *s, int w
 	}
 }
 
-static struct text
-rate_text(double n)
-{
+static struct text rate_text(double n) {
 	return n > 0 && n < 1 ? format("<1 B/s") : format("%s/s", bytes(n).str);
 }
 
 enum { LABEL = 7 };
 
-static void
-graph(struct screen *out, const struct graph *g, const char *name,
-    int width, int field, int height, const char *color)
-{
+static void graph(struct screen *out, const struct graph *g, const char *name,
+    int width, int field, int height, const char *color) {
 	static const char *const levels[] = {" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
 	int bars = width - 2 * field - LABEL;
 	int first = g->count > bars ? g->count - bars : 0;
 	double peak = 0;
 	// The scale includes older samples hidden by a narrow terminal.
 	for (int i = 0; i < g->count; i++)
-		if (g->points[i] > peak)
-			peak = g->points[i];
+		peak = fmax(peak, g->points[i]);
 
+	struct text current = g->count ? rate_text(g->points[g->count - 1]) : format("-");
+	struct text high = g->count ? rate_text(peak) : format("-");
 	for (int r = 0; r < height; r++) {
 		char chart[3 * HISTORY + 1] = "";
 		for (int i = first; i < g->count; i++) {
@@ -181,11 +148,6 @@ graph(struct screen *out, const struct graph *g, const char *name,
 			strcat(chart, levels[level]);
 		}
 		bool middle = r == height / 2;
-		struct text current = format("-"), high = format("-");
-		if (middle && g->count) {
-			current = rate_text(g->points[g->count - 1]);
-			high = rate_text(peak);
-		}
 		int padding = bars - (g->count - first);
 		row(out, "%s%-*s%s%*s%*s%*s%s", color, LABEL, middle ? name : "",
 		    chart, padding, "", field, middle ? current.str : "",
@@ -193,10 +155,8 @@ graph(struct screen *out, const struct graph *g, const char *name,
 	}
 }
 
-static void
-io_rows(struct screen *out, const struct view *v, const struct snapshot *s,
-    int width, int available)
-{
+static void io_rows(struct screen *out, const struct view *v, const struct snapshot *s,
+    int width, int available) {
 	int field = clamp((width - LABEL - HISTORY) / 2, 14, 20);
 	int title_width = width - 2 * field;
 	struct text title = format("L2ARC I/O   %ds intervals", v->delay);
@@ -210,9 +170,7 @@ io_rows(struct screen *out, const struct view *v, const struct snapshot *s,
 	graph(out, &s->writes, "Write", width, field, height, v->color ? "\033[33m" : "");
 }
 
-static int
-smart_rows(struct screen *out, const char *p, int width)
-{
+static int smart_rows(struct screen *out, const char *p, int width) {
 	int count = 0;
 	while ((int)strlen(p) > width) {
 		int n = width;
@@ -231,9 +189,7 @@ smart_rows(struct screen *out, const char *p, int width)
 	return count + (*p != '\0');
 }
 
-void
-render(struct screen *out, const struct view *v, const struct snapshot *s)
-{
+void render(struct screen *out, const struct view *v, const struct snapshot *s) {
 	out->count = 0;
 	int w = v->width > MAX_WIDTH ? MAX_WIDTH : v->width;
 	if (w < 40) {
@@ -245,10 +201,8 @@ render(struct screen *out, const struct view *v, const struct snapshot *s)
 	rule[w] = '\0';
 	strftime(clock, sizeof(clock), "%H:%M:%S", localtime(&s->at));
 	row(out, "zatop  %s%*s", clock, w - 15, v->paused ? "PAUSED" : v->system);
-	if ((int)strlen(s->pools) > w)
-		row(out, "%.*s...", w - 3, s->pools);
-	else
-		row(out, "%s", s->pools);
+	bool truncated = (int)strlen(s->pools) > w;
+	row(out, "%.*s%s", truncated ? w - 3 : w, s->pools, truncated ? "..." : "");
 	row(out, "%s", rule);
 	panels(out, v, s, w);
 	row(out, "%s", rule);

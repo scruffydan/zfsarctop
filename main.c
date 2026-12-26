@@ -10,6 +10,7 @@
 #include <sys/user.h>
 #endif
 #include <errno.h>
+#include <math.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -20,36 +21,20 @@
 
 static volatile sig_atomic_t quit, suspend_requested;
 
-double
-monotime(void)
-{
+double monotime(void) {
 	struct timespec ts;
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
-static void
-handle_signal(int sig)
-{
+static void handle_signal(int sig) {
 	if (sig == SIGTSTP)
 		suspend_requested = 1;
 	else if (sig != SIGWINCH)
 		quit = sig;
 }
 
-// Respect signals explicitly ignored by nohup or the launching shell.
-static bool
-watch_signal(int sig)
-{
-	struct sigaction old, action = {.sa_handler = handle_signal};
-	sigemptyset(&action.sa_mask);
-	return sigaction(sig, NULL, &old) == 0 &&
-	    (old.sa_handler == SIG_IGN || sigaction(sig, &action, NULL) == 0);
-}
-
-static bool
-can_suspend(void)
-{
+static bool can_suspend(void) {
 #ifdef __FreeBSD__
 	// FreeBSD can honor a self-sent SIGTSTP even in a new session with
 	// no job-control parent. Only stop if a shell can resume the group.
@@ -63,9 +48,7 @@ can_suspend(void)
 #endif
 }
 
-static bool
-suspend_monitor(void)
-{
+static bool suspend_monitor(void) {
 	struct sigaction old, action = {.sa_handler = SIG_DFL};
 	sigemptyset(&action.sa_mask);
 	if (sigaction(SIGTSTP, &action, &old) == -1)
@@ -76,15 +59,11 @@ suspend_monitor(void)
 	return sigaction(SIGTSTP, &old, NULL) == 0 && result == 0;
 }
 
-bool
-interrupted(void)
-{
+bool interrupted(void) {
 	return quit || suspend_requested;
 }
 
-static void
-leave(const struct termios *saved, const sigset_t *blocked)
-{
+static void leave(const struct termios *saved, const sigset_t *blocked) {
 	// Finish the bounded reset even if quit arrives during suspension.
 	sigset_t previous;
 	bool masked = sigprocmask(SIG_BLOCK, blocked, &previous) == 0;
@@ -100,14 +79,11 @@ leave(const struct termios *saved, const sigset_t *blocked)
 		sigprocmask(SIG_SETMASK, &previous, NULL);
 }
 
-static bool
-enter(const struct termios *saved, const sigset_t *blocked)
-{
+static bool enter(const struct termios *saved, const sigset_t *blocked) {
 	struct termios mode = *saved;
 	mode.c_lflag &= ~(ECHO | ICANON);
 	// A terminal signal may flush pending input after pselect reports it.
-	mode.c_cc[VMIN] = 0;
-	mode.c_cc[VTIME] = 0;
+	mode.c_cc[VMIN] = mode.c_cc[VTIME] = 0;
 	if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) == -1)
 		return false;
 	static const char start[] = "\033[?1049h\033[?25l";
@@ -119,9 +95,7 @@ enter(const struct termios *saved, const sigset_t *blocked)
 	return true;
 }
 
-static bool
-display(const struct view *v, const struct snapshot *s)
-{
+static bool display(const struct view *v, const struct snapshot *s) {
 	struct screen screen;
 	render(&screen, v, s);
 	// Keep each frame local. A stdio flush at exit can retry an interrupted
@@ -149,20 +123,34 @@ display(const struct view *v, const struct snapshot *s)
 	return sent == len;
 }
 
-static const char *
-monitor(struct collector *c, struct view *v)
-{
+static const char *run(struct collector *c, struct view *v) {
 	// Defer resizes until pselect, but allow quit and suspend to interrupt
 	// slow probes and terminal writes. Block all handled signals between
 	// checking the flags and waiting, even when paused indefinitely.
 	const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGWINCH, SIGTSTP, SIGPIPE};
 	sigset_t blocked, original, waiting, active;
+	struct sigaction old, action = {.sa_handler = handle_signal};
+	sigemptyset(&action.sa_mask);
 	sigemptyset(&blocked);
 	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
-		sigaddset(&blocked, signals[i]);
-		if (!watch_signal(signals[i]))
+		int sig = signals[i];
+		if (v->once && (sig == SIGWINCH || sig == SIGTSTP || sig == SIGPIPE))
+			continue;
+		// Preserve signals ignored by nohup or the launching shell.
+		if (sigaction(sig, NULL, &old) == -1 ||
+		    (old.sa_handler != SIG_IGN && sigaction(sig, &action, NULL) == -1))
 			return "cannot install signal handler";
+		sigaddset(&blocked, sig);
 	}
+	if (v->once) {
+		const char *error = sample(c);
+		if (error)
+			return error;
+		return display(v, &c->data) ? NULL : "cannot write report";
+	}
+	struct termios saved;
+	if (tcgetattr(STDIN_FILENO, &saved) == -1)
+		return quit ? NULL : "cannot set terminal mode";
 	if (sigprocmask(SIG_BLOCK, &blocked, &original) == -1)
 		return "cannot block terminal signals";
 
@@ -173,46 +161,38 @@ monitor(struct collector *c, struct view *v)
 	sigaddset(&active, SIGWINCH);
 	sigprocmask(SIG_SETMASK, &active, NULL);
 
-	struct termios saved;
 	const char *error = NULL;
-	if (tcgetattr(STDIN_FILENO, &saved) == -1) {
-		error = quit ? NULL : "cannot set terminal mode";
-		goto done;
-	}
 	bool entered = false;
-	double next = monotime();
+	double next = 0;
 	while (!quit) {
 		if (suspend_requested) {
 			if (!can_suspend()) {
 				suspend_requested = 0;
 				continue;
 			}
-			if (entered) {
+			if (entered)
 				leave(&saved, &blocked);
-				entered = false;
-			}
-			if (quit)
-				break;
+			entered = false;
+			next = 0;
 			if (!suspend_monitor()) {
 				error = "cannot suspend dashboard";
 				break;
 			}
-			if (!v->paused) {
+			continue;
+		}
+		if (!entered && !enter(&saved, &blocked)) {
+			if (interrupted())
+				continue;
+			error = "cannot set terminal mode";
+			break;
+		}
+		entered = true;
+		if (!v->paused && monotime() >= next) {
+			// Start a new rate history after pause or suspension.
+			if (!next) {
 				c->previous = 0;
 				next = monotime();
 			}
-			continue;
-		}
-		if (!entered) {
-			if (!enter(&saved, &blocked)) {
-				if (interrupted())
-					continue;
-				error = "cannot set terminal mode";
-				break;
-			}
-			entered = true;
-		}
-		if (!v->paused && monotime() >= next) {
 			error = sample(c);
 			if (interrupted()) {
 				error = NULL;
@@ -236,9 +216,7 @@ monitor(struct collector *c, struct view *v)
 			break;
 		}
 
-		double remaining = next - monotime();
-		if (remaining < 0)
-			remaining = 0;
+		double remaining = fmax(0, next - monotime());
 		struct timespec timeout = {.tv_sec = (time_t)remaining};
 		timeout.tv_nsec = (long)((remaining - timeout.tv_sec) * 1e9);
 		fd_set input;
@@ -249,14 +227,12 @@ monitor(struct collector *c, struct view *v)
 		    pselect(1, &input, NULL, NULL, v->paused ? NULL : &timeout, &waiting);
 		int wait_error = errno;
 		sigprocmask(SIG_SETMASK, &active, NULL);
-		if (interrupted())
+		if (interrupted() || !ready || (ready < 0 && wait_error == EINTR))
 			continue;
-		if (ready < 0 && wait_error != EINTR) {
+		if (ready < 0) {
 			error = "cannot wait for input";
 			break;
 		}
-		if (ready <= 0)
-			continue;
 		char key;
 		ssize_t n = read(STDIN_FILENO, &key, 1);
 		if (interrupted())
@@ -267,40 +243,35 @@ monitor(struct collector *c, struct view *v)
 			v->rebuild = !v->rebuild;
 		if (key == ' ') {
 			v->paused = !v->paused;
-			if (!v->paused) {
-				// Discard the interval spanning a pause.
-				c->previous = 0;
-				next = monotime();
-			}
+			next = 0;
 		}
 	}
 	if (entered)
 		leave(&saved, &blocked);
-done:
 	sigprocmask(SIG_SETMASK, &original, NULL);
 	return error;
 }
 
-static void
-usage(FILE *stream)
-{
+static int usage(int status) {
 	fputs("Usage: zatop [-1] [-h] [-r] [-d seconds] [-n controller]\n"
 	    "  -1  print a single plain-text report\n"
 	    "  -d  refresh interval in seconds (1-60, default 2)\n"
 	    "  -n  include SMART for a controller such as nvme0\n"
 	    "  -r  show persistent L2ARC rebuild counters\n"
-	    "Keys: Space pause/resume, R toggle rebuild stats, Q quit\n", stream);
+	    "Keys: Space pause/resume, R toggle rebuild stats, Q quit\n", status ? stderr : stdout);
+	return status;
 }
 
-int
-main(int argc, char **argv)
-{
+static int fail(const char *reason) {
+	fprintf(stderr, "zatop: %s\n", reason);
+	return 1;
+}
+
+int main(int argc, char **argv) {
 	struct view v = {.width = 80, .height = 24, .delay = 2};
 	struct collector c = {0};
-	if (argc == 2 && !strcmp(argv[1], "--help")) {
-		usage(stdout);
-		return 0;
-	}
+	if (argc == 2 && !strcmp(argv[1], "--help"))
+		return usage(0);
 	int opt;
 	while ((opt = getopt(argc, argv, "1hrd:n:")) != -1) {
 		// Also accept the previous -d=5 and -n=nvme0 forms.
@@ -308,38 +279,30 @@ main(int argc, char **argv)
 			optarg++;
 		switch (opt) {
 		case '1': v.once = true; break;
-		case 'h': usage(stdout); return 0;
+		case 'h': return usage(0);
 		case 'r': v.rebuild = true; break;
 		case 'd': {
 			char *end;
 			long delay = strtol(optarg, &end, 10);
-			if (*end || delay < 1 || delay > 60) {
-				fprintf(stderr, "zatop: expected an interval from 1 to 60 seconds\n");
-				return 1;
-			}
+			if (*end || delay < 1 || delay > 60)
+				return fail("expected an interval from 1 to 60 seconds");
 			v.delay = (int)delay;
 			break;
 		}
 		case 'n':
 			if (strncmp(optarg, "nvme", 4) || !optarg[4] ||
-			    optarg[4 + strspn(optarg + 4, "0123456789")]) {
-				fprintf(stderr, "zatop: expected a controller name such as nvme0\n");
-				return 1;
-			}
+			    optarg[4 + strspn(optarg + 4, "0123456789")])
+				return fail("expected a controller name such as nvme0");
 			c.nvme = optarg;
 			break;
-		default: usage(stderr); return 1;
+		default: return usage(1);
 		}
 	}
-	if (optind != argc) {
-		usage(stderr);
-		return 1;
-	}
+	if (optind != argc)
+		return usage(1);
 	struct utsname host;
-	if (uname(&host) || strcmp(host.sysname, "FreeBSD")) {
-		fprintf(stderr, "zatop: live sampling requires FreeBSD with OpenZFS\n");
-		return 1;
-	}
+	if (uname(&host) || strcmp(host.sysname, "FreeBSD"))
+		return fail("live sampling requires FreeBSD with OpenZFS");
 	host.release[strcspn(host.release, "-")] = '\0';
 	snprintf(v.system, sizeof(v.system), "FreeBSD %.16s", host.release);
 	const char *term = getenv("TERM"), *no_color = getenv("NO_COLOR");
@@ -352,29 +315,13 @@ main(int argc, char **argv)
 		perror("zatop: SIGCHLD");
 		return 1;
 	}
-	const char *error;
-	if (v.once) {
-		// Reap the isolated probe group before propagating a report interrupt.
-		const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT};
-		for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
-			if (!watch_signal(signals[i])) {
-				perror("zatop: sigaction");
-				return 1;
-			}
-		}
-		error = sample(&c);
-		if (!error && !display(&v, &c.data))
-			error = "cannot write report";
-		if (quit) {
-			int sig = quit;
-			signal(sig, SIG_DFL);
-			raise(sig);
-			return 128 + sig;
-		}
-	} else {
-		error = monitor(&c, &v);
+	const char *error = run(&c, &v);
+	// Reap the isolated probe group before propagating a report interrupt.
+	if (v.once && quit) {
+		int sig = quit;
+		signal(sig, SIG_DFL);
+		raise(sig);
+		return 128 + sig;
 	}
-	if (error)
-		fprintf(stderr, "zatop: %s\n", error);
-	return error != NULL;
+	return error ? fail(error) : 0;
 }

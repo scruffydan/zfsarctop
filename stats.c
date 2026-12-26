@@ -18,9 +18,7 @@ static const char *const names[NFIELDS] = {
 	[CKSUM_ERRORS] = "l2_rebuild_cksum_lb_errors"
 };
 
-static bool
-number(const char *str, uint64_t *out)
-{
+static bool number(const char *str, uint64_t *out) {
 	if (!str || *str < '0' || *str > '9')
 		return false;
 	char *end;
@@ -32,39 +30,28 @@ number(const char *str, uint64_t *out)
 	return true;
 }
 
-static const char *
-parse_arc(char *text, struct counter *stats)
-{
+static const char *parse_arc(char *text, struct counter *stats) {
 	const char prefix[] = "kstat.zfs.misc.arcstats.";
 	char *line;
 	while ((line = strsep(&text, "\n"))) {
 		if (strncmp(line, prefix, sizeof(prefix) - 1))
 			continue;
-		line += sizeof(prefix) - 1;
-		char *key = strsep(&line, ":");
+		char *key = strsep(&line, ":") + (sizeof(prefix) - 1);
 		if (!line)
 			continue;
 		line += strspn(line, " \t");
-		for (int i = 0; i < NFIELDS; i++) {
-			if (strcmp(key, names[i]) == 0) {
+		for (int i = 0; i < NFIELDS; i++)
+			if (!strcmp(key, names[i]))
 				stats[i].known = number(line, &stats[i].value);
-				break;
-			}
-		}
 	}
-	if (!stats[SIZE].known)
-		return "missing ARC counter size";
-	if (!stats[HITS].known)
-		return "missing ARC counter hits";
-	if (!stats[MISSES].known)
-		return "missing ARC counter misses";
-	return NULL;
+	return !stats[SIZE].known ? "missing ARC counter size" :
+	    !stats[HITS].known ? "missing ARC counter hits" :
+	    !stats[MISSES].known ? "missing ARC counter misses" : NULL;
 }
 
 // Count only indented devices under cache headings across all pools.
-static uint64_t
-cache_capacity(char *text)
-{
+static void cache_capacity(struct collector *c, char *text) {
+	c->data.capacity = 0;
 	uint64_t total = 0;
 	bool cache = false;
 	char *line;
@@ -83,15 +70,14 @@ cache_capacity(char *text)
 		if (!number(strtok_r(NULL, " \t", &save), &used) ||
 		    !number(strtok_r(NULL, " \t", &save), &avail) ||
 		    used > UINT64_MAX - avail || total > UINT64_MAX - (used + avail))
-			return 0;
+			return;
 		total += used + avail;
 	}
-	return total;
+	c->data.capacity = total;
 }
 
-static void
-pool_health(struct snapshot *s, char *text)
-{
+static void pool_health(struct collector *c, char *text) {
+	struct snapshot *s = &c->data;
 	size_t len = 0;
 	char *line;
 	while ((line = strsep(&text, "\n"))) {
@@ -109,9 +95,8 @@ pool_health(struct snapshot *s, char *text)
 		strcpy(s->pools, "Pool status unavailable");
 }
 
-static void
-smart_summary(struct snapshot *s, const char *device, char *text)
-{
+static void smart_summary(struct collector *c, char *text) {
+	struct snapshot *s = &c->data;
 	char temp[32] = "-";
 	char *wear = NULL, *spare = NULL, *errors = NULL, *line;
 	while ((line = strsep(&text, "\n"))) {
@@ -136,16 +121,14 @@ smart_summary(struct snapshot *s, const char *device, char *text)
 	}
 	if (!strcmp(temp, "-") && !wear && !errors)
 		snprintf(s->smart, sizeof(s->smart),
-		    "%s  SMART unavailable (check device and permissions)", device);
+		    "%s  SMART unavailable (check device and permissions)", c->nvme);
 	else
 		snprintf(s->smart, sizeof(s->smart), "%s  %s   Wear %s%s   Spare %s%s   Media errors %s",
-		    device, temp, wear ? wear : "-", wear ? "%" : "",
+		    c->nvme, temp, wear ? wear : "-", wear ? "%" : "",
 		    spare ? spare : "-", spare ? "%" : "", errors ? errors : "-");
 }
 
-static void
-rate(struct graph *g, struct counter old, struct counter next, double seconds)
-{
+static void rate(struct graph *g, struct counter old, struct counter next, double seconds) {
 	if (!old.known || !next.known || seconds <= 0 || next.value < old.value) {
 		g->count = 0;
 		return;
@@ -158,14 +141,12 @@ rate(struct graph *g, struct counter old, struct counter next, double seconds)
 }
 
 // Limit each probe independently, without shell expansion.
-#define probe(...) command((char *[]){"/usr/bin/timeout", "-s", "KILL", "4", __VA_ARGS__, NULL})
+#define PROBE(...) (char *[]){"/usr/bin/timeout", "-s", "KILL", "4", __VA_ARGS__, NULL}
 
-const char *
-sample(struct collector *c)
-{
+const char *sample(struct collector *c) {
 	struct snapshot *s = &c->data;
 	struct counter next[NFIELDS] = {0};
-	char *raw = probe("/sbin/sysctl", "kstat.zfs.misc.arcstats");
+	char *raw = command(PROBE("/sbin/sysctl", "kstat.zfs.misc.arcstats"));
 	if (!raw) {
 		switch (errno) {
 		case EINTR: return "reading ARC counters interrupted";
@@ -187,33 +168,29 @@ sample(struct collector *c)
 	memcpy(s->stats, next, sizeof(next));
 	c->previous = now;
 	s->at = time(NULL);
-	// Each probe keeps its own deadline. If suspended, retry only the
-	// interrupted probe and leave the last completed readings intact.
-	if (now >= c->next_health) {
-		raw = probe("/sbin/zpool", "list", "-H", "-o", "name,health");
+
+	// Interrupted probes keep their last reading and stay due for retry.
+	const struct {
+		double *due;
+		int interval;
+		void (*parse)(struct collector *, char *);
+		char **argv;
+	} probes[] = {
+		{&c->next_health, 10, pool_health, PROBE("/sbin/zpool", "list", "-H", "-o", "name,health")},
+		{&c->next_capacity, 10, cache_capacity, PROBE("/sbin/zpool", "iostat", "-pv")},
+		{&c->next_smart, 60, smart_summary, c->nvme ?
+		    PROBE("/sbin/nvmecontrol", "logpage", "-p", "2", (char *)c->nvme) : NULL}
+	};
+	for (size_t i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
+		now = monotime();
+		if (!probes[i].argv || now < *probes[i].due)
+			continue;
+		raw = command(probes[i].argv);
 		if (!raw && errno == EINTR)
-			return NULL;
-		pool_health(s, raw);
+			break;
+		probes[i].parse(c, raw);
 		free(raw);
-		c->next_health = now + 10;
-	}
-	now = monotime();
-	if (now >= c->next_capacity) {
-		raw = probe("/sbin/zpool", "iostat", "-pv");
-		if (!raw && errno == EINTR)
-			return NULL;
-		s->capacity = cache_capacity(raw);
-		free(raw);
-		c->next_capacity = now + 10;
-	}
-	now = monotime();
-	if (c->nvme && now >= c->next_smart) {
-		raw = probe("/sbin/nvmecontrol", "logpage", "-p", "2", (char *)c->nvme);
-		if (!raw && errno == EINTR)
-			return NULL;
-		smart_summary(s, c->nvme, raw);
-		free(raw);
-		c->next_smart = now + 60;
+		*probes[i].due = now + probes[i].interval;
 	}
 	return NULL;
 }

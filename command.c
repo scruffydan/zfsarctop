@@ -11,9 +11,7 @@
 
 // Capture base-system commands without a shell, including for privileged SMART
 // reads. The caller owns the returned buffer. A failed or empty result is NULL.
-char *
-command(char *const argv[])
-{
+char *command(char *const argv[]) {
 	int fds[2];
 	if (interrupted()) {
 		errno = EINTR;
@@ -70,21 +68,19 @@ command(char *const argv[])
 			kill(-pid, SIGKILL);
 		result = waitpid(pid, &status, 0);
 	} while (result == -1 && errno == EINTR);
-	if (!ok || result == -1 || !WIFEXITED(status) || WEXITSTATUS(status)) {
-		free(text);
-		if (interrupted())
-			errno = EINTR;
-		else if (result > 0 && !WIFEXITED(status))
-			errno = EIO;
-		else if (result > 0) {
-			switch (WEXITSTATUS(status)) {
-			case 124: errno = ETIMEDOUT; break;
-			case 126: errno = EACCES; break;
-			case 127: errno = ENOENT; break;
-			default: errno = EIO; break;
-			}
+	int code = result > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+	if (ok && code == 0)
+		return text;
+	free(text);
+	if (interrupted())
+		errno = EINTR;
+	else if (result > 0) {
+		switch (code) {
+		case 124: errno = ETIMEDOUT; break;
+		case 126: errno = EACCES; break;
+		case 127: errno = ENOENT; break;
+		default: errno = EIO; break;
 		}
-		return NULL;
 	}
-	return text;
+	return NULL;
 }
