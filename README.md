@@ -1,24 +1,27 @@
 # ZFS ARC Top
 
-`zatop` is a read-only terminal monitor for OpenZFS on FreeBSD. It shows how
-often reads hit the RAM cache (ARC) or SSD cache (L2ARC), how much memory
-L2ARC-only headers use, and how much cache ZFS restored after a reboot.
+`zatop` is a read-only terminal monitor for OpenZFS on FreeBSD. Compare the
+latest and cumulative hit rates for the RAM cache (ARC) and SSD cache (L2ARC)
+side by side. Watch L2ARC reads and writes, check how much RAM its headers
+use, and see how much cache ZFS restored after a reboot.
 
 [Download for FreeBSD/amd64](https://github.com/scruffydan/zfsarctop/releases/latest) ·
 [Install](#install-on-freebsd) · [Controls](#controls-and-options) ·
+[Reading the display](#reading-the-display) ·
 [Build from source](#build-from-source)
 
-![Sample zatop dashboard with ARC and L2ARC usage, hit rates, and color graphs of read and write throughput](docs/zatop.png)
+![zatop showing current and cumulative hit rates for ARC and L2ARC, read and write graphs, and NVMe health](docs/zatop.png)
 
-The C dashboard adds **Now** beside the cumulative hit rates shown above.
+In this sample dashboard, ARC served **75%** of lookups in the last two
+seconds and **98.5%** overall. L2ARC served **20%** of its own lookups in
+that interval and **25%** overall.
 
 ## Install on FreeBSD
 
-The C build uses FreeBSD 14.4 system libraries. We tested it with OpenZFS
-on FreeBSD 14.4 and 15.2 in amd64 virtual machines. Check that `uname -m`
-prints `amd64`.
-You can try it without root access. On older releases, [build from
-source](#build-from-source) to use the libraries on your system.
+The prebuilt executable uses FreeBSD 14.4 system libraries and needs no
+extra runtime packages. We tested the live dashboard on FreeBSD 15.2 with
+OpenZFS. Check that `uname -m` prints `amd64`. On older releases or other
+architectures, [build from source](#build-from-source).
 
 ### Download and verify
 
@@ -68,6 +71,9 @@ man 1 zatop
 ## Controls and options
 
 Run `zatop` in a UTF-8 terminal. The dashboard refreshes every two seconds.
+At 76 columns or wider, the caches appear side by side. At 40 to 75 columns,
+they stack vertically. Use `zatop -1` for a plain-text report in a small
+window or a script.
 
 | Key | Action |
 | --- | --- |
@@ -91,9 +97,9 @@ zatop -n nvme0     # include this controller's SMART readings
 NO_COLOR=1 zatop   # disable color
 ```
 
-You can group short flags (`-1r`) or use two dashes (`--1 --r`).
-For compatibility with the Go version, `zatop -1=true --r=false --d=5 --n=nvme0`
-also works. The last value for each option wins.
+The refresh interval (`-d`) accepts whole seconds from 1 to 60. You can
+group short flags (`-1r`), use two dashes (`--1 --r`), or supply explicit
+values (`-1=true --r=false`). The last value for each option wins.
 
 Use `nvmecontrol devlist` to identify a controller. The optional SMART display
 needs permission to read its health log. If access fails, the dashboard
@@ -101,13 +107,26 @@ continues without those readings. The program never invokes sudo.
 
 ## Reading the display
 
-- **Hit rate** shows the percentage of lookups that succeeded in each cache
-  across the whole host. **Now** covers the latest sampling interval and
-  **Total** uses cumulative hits and misses. For example, a 25% L2ARC hit rate
-  means one in four L2ARC lookups succeeded.
-- **Now** shows a dash on the first sample, after resuming, or when there were
-  no lookups or a counter was missing or reset. A single report (`-1`) shows
-  only the cumulative hit rate.
+### Hit rates
+
+Each cache has its own host-wide counters. Its hit rate is the number of
+hits divided by the sum of its hits and misses.
+
+| Field | What it measures |
+| --- | --- |
+| **Now** | Hit rate since the previous sample. |
+| **Total** | Hit rate since the counters were last reset. |
+| **Hits / misses** | The cumulative counts behind **Total**. |
+
+**Now** shows a dash on the first sample, after resuming, when a cache had
+no lookups, or when a counter was missing or reset. If lookups occurred
+and all missed, the rate is **0.00%**.
+
+With `-1`, redirected input or output, or `TERM=dumb`, `zatop` prints one
+report with cumulative hit rates and byte counts.
+
+### Capacity and activity
+
 - The ARC bar compares size with the adaptive RAM target. The L2ARC bar uses
   allocated bytes and combined cache device capacity across imported pools.
   L2-only header memory excludes headers shared with ARC.
@@ -118,7 +137,7 @@ continues without those readings. The program never invokes sudo.
 - **Current** is the rate since the previous sample. Each graph scales to
   its own **Peak** over the last 30 intervals (about a minute by default).
   Narrow windows hide older bars without changing the peak. A dash means
-  no rate is available yet. A single report (`-1`) shows cumulative bytes.
+  no rate is available yet.
 - Pool health and cache capacity refresh every ten seconds at most. SMART
   readings refresh at most once a minute and cover only the selected controller.
 
@@ -132,14 +151,15 @@ install, remove `/usr/local/bin/zatop` and `/usr/local/share/man/man1/zatop.1`.
 
 ## Build from source
 
-Build with FreeBSD's base C compiler and make. The monitor uses the base
-system's `sysctl`, `zpool`, `timeout` and optional `nvmecontrol` commands.
-Git is only needed to clone and update the checkout.
+FreeBSD's base C compiler and `make` are enough to build `zatop`. The
+monitor uses the base system's `sysctl`, `zpool`, `timeout` and optional
+`nvmecontrol` commands.
+
+Clone the repository with Git or download and unpack the source ZIP from
+GitHub's **Code** menu. Run these commands in the directory containing the
+`Makefile`.
 
 ```sh
-sudo pkg install git
-git clone https://github.com/scruffydan/zfsarctop.git
-cd zfsarctop
 make test
 make
 ./zatop -1
@@ -149,8 +169,8 @@ sudo make install
 For a user-only install, replace `sudo make install` with
 `make install PREFIX="$HOME/.local"`. Start it with `~/.local/bin/zatop`.
 
-To update a source installation, run `git pull --ff-only`, `make test`, `make`
-and the same install command from the checkout. To uninstall, run
+To update, run `git pull --ff-only` in a Git checkout or unpack a fresh
+source archive. Repeat the build and installation steps. To uninstall, run
 `sudo make uninstall` or `make uninstall PREFIX="$HOME/.local"`, matching your
 original installation.
 
