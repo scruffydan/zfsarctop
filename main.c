@@ -69,7 +69,7 @@ static void leave(const struct termios *saved, const sigset_t *blocked) {
 	sigset_t previous;
 	bool masked = sigprocmask(SIG_BLOCK, blocked, &previous) == 0;
 	if (tcsetattr(STDIN_FILENO, TCSANOW, saved) == -1)
-		fprintf(stderr, "zatop: could not restore terminal settings, run stty sane\n");
+		warnx("could not restore terminal settings, run stty sane");
 	// A stopped terminal or full pty must not hold up shutdown.
 	struct pollfd output = {.fd = STDOUT_FILENO, .events = POLLOUT};
 	if (poll(&output, 1, 100) > 0 && (output.revents & POLLOUT)) {
@@ -143,7 +143,7 @@ static const char *run(struct collector *c, struct view *v) {
 	}
 	if (v->once) {
 		const char *error = sample(c);
-		if (error)
+		if (error || interrupted())
 			return error;
 		return display(v, &c->data) ? NULL : "cannot write report";
 	}

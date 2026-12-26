@@ -42,8 +42,10 @@ static const char *parse_arc(char *text, struct counter *stats) {
 			continue;
 		line += strspn(line, " \t");
 		for (int i = 0; i < NFIELDS; i++)
-			if (!strcmp(key, names[i]))
+			if (!strcmp(key, names[i])) {
 				stats[i].known = number(line, &stats[i].value);
+				break;
+			}
 	}
 	return !stats[SIZE].known ? "missing ARC counter size" :
 	    !stats[HITS].known ? "missing ARC counter hits" :
