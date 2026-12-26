@@ -60,10 +60,9 @@ to resume with a fresh rate history.
 Quit.
 .El
 .Pp
-If Ctrl-S pauses terminal output, press Ctrl-Q to resume.
-The dashboard also resumes output when quitting or suspending.
-If the terminal cannot accept output, the cursor and screen may need
-to be reset after the connection recovers.
+The dashboard waits for the terminal to accept output, including when
+quitting or suspending.
+If Ctrl-S pauses output, press Ctrl-Q to resume.
 .Sh DISPLAY
 The ARC bar shows the current size relative to its adaptive target.
 The L2ARC bar shows allocated space relative to combined cache capacity

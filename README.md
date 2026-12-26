@@ -74,10 +74,9 @@ Run `zatop` in a UTF-8 terminal. The dashboard refreshes every two seconds.
 | **Ctrl-Z** | Suspend under a job-control shell. Use `fg` to resume. |
 | **Q** | Quit and restore the terminal |
 
-If Ctrl-S pauses terminal output, press Ctrl-Q to resume. You can still
-press Q to quit. On exit or suspension, zatop resumes paused output and
-tries to restore the screen. If the terminal stops reading entirely, the
-screen reset may be skipped so the dashboard can exit.
+Like FreeBSD `top`, zatop waits for the terminal to accept output. If
+Ctrl-S pauses output, press Ctrl-Q to resume. Quitting or suspending can
+also wait for output to resume. Use Space to pause sampling.
 
 ```sh
 zatop -d 5         # refresh every five seconds
@@ -147,8 +146,8 @@ original installation.
 `make test` checks probe isolation, the collector and the dashboard on
 FreeBSD or Linux without a live pool. Fixtures in `testdata/` contain
 synthetic examples. Live sampling requires FreeBSD with OpenZFS.
-On FreeBSD with ZFS loaded, `make test-tty` checks that Q works with
-paused output and a full terminal buffer using a disposable pseudoterminal.
+On FreeBSD with ZFS loaded, `make test-tty` checks flow control and
+terminal restoration in a disposable pseudoterminal.
 
 For a small, stripped executable, run the following in a clean FreeBSD
 checkout. The second command stages the executable and manual under

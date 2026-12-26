@@ -4,7 +4,6 @@
 #include <sys/types.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
-#include <sys/stat.h>
 #include <sys/utsname.h>
 #ifdef __FreeBSD__
 #include <sys/sysctl.h>
@@ -12,9 +11,7 @@
 #endif
 #include <err.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <math.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,7 +19,7 @@
 #include <termios.h>
 #include <unistd.h>
 
-static volatile sig_atomic_t quit, suspend_requested, redraw;
+static volatile sig_atomic_t quit, suspend_requested;
 
 double monotime(void) {
 	struct timespec ts;
@@ -33,9 +30,7 @@ double monotime(void) {
 static void handle_signal(int sig) {
 	if (sig == SIGTSTP)
 		suspend_requested = 1;
-	else if (sig == SIGWINCH)
-		redraw = 1;
-	else
+	else if (sig != SIGWINCH)
 		quit = sig;
 }
 
@@ -68,139 +63,40 @@ bool interrupted(void) {
 	return quit || suspend_requested;
 }
 
-// A dup shares status flags with the shell. Reopen the same device instead,
-// checking its identity before sending any data to the new descriptor.
-static void isolate_tty(int fd) {
-	struct stat original, opened;
-	const char *path = ttyname(fd);
-	int flags = fcntl(fd, F_GETFL);
-	if (!path || flags == -1 || (flags & O_ACCMODE) == O_RDONLY || fstat(fd, &original))
-		return;
-	int out = open(path, O_WRONLY | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-	if (out == -1)
-		return;
-	if (fstat(out, &opened) == 0 && S_ISCHR(opened.st_mode) &&
-	    original.st_dev == opened.st_dev && original.st_ino == opened.st_ino &&
-	    original.st_rdev == opened.st_rdev)
-		(void)dup2(out, fd);
-	close(out);
+static void leave(const struct termios *saved) {
+	fputs("\033[0m\033[?25h\033[?1049l", stdout);
+	fflush(stdout);
+	if (tcsetattr(STDIN_FILENO, TCSADRAIN, saved) == -1 &&
+	    tcsetattr(STDIN_FILENO, TCSANOW, saved) == -1)
+		warnx("could not restore terminal settings, run stty sane");
 }
 
-// Exclusive terminals and restricted accounts may not allow reopening.
-// In that case restore the inherited flags immediately after each write.
-static ssize_t tty_write(int fd, const char *data, size_t len) {
-	int flags = fcntl(fd, F_GETFL);
-	if (flags == -1)
-		return -1;
-	if (flags & O_NONBLOCK)
-		return write(fd, data, len);
-	if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1)
-		return -1;
-	ssize_t n = write(fd, data, len);
-	int saved = errno;
-	while (fcntl(fd, F_SETFL, flags) == -1)
-		if (errno != EINTR)
-			return -1;
-	errno = saved;
-	return n;
-}
-
-// A terminal that rejected the screen reset can also block stderr.
-static void dashboard_warning(const char *message) {
-	if (!isatty(STDERR_FILENO)) {
-		warnx("%s", message);
-		return;
-	}
-	char line[256];
-	snprintf(line, sizeof(line), "zatop: %s\n", message);
-	(void)tty_write(STDERR_FILENO, line, strlen(line));
-}
-
-static void leave(const struct termios *saved, const sigset_t *blocked) {
-	// Finish the bounded reset even if quit arrives during suspension.
-	sigset_t previous;
-	bool masked = sigprocmask(SIG_BLOCK, blocked, &previous) == 0;
-	// Release both tcflow(TCOOFF) and keyboard Ctrl-S without flushing data.
-	(void)tcflow(STDOUT_FILENO, TCOON);
-	struct termios mode;
-	if ((saved->c_iflag & IXON) && tcgetattr(STDIN_FILENO, &mode) == 0) {
-		mode.c_iflag &= ~IXON;
-		(void)tcsetattr(STDIN_FILENO, TCSANOW, &mode);
-	}
-	bool restored = tcsetattr(STDIN_FILENO, TCSANOW, saved) == 0;
-	// A stopped terminal or full pty must not hold up shutdown.
-	static const char reset[] = "\033[0m\033[?25h\033[?1049l";
-	struct pollfd output = {.fd = STDOUT_FILENO, .events = POLLOUT};
-	double deadline = monotime() + 0.1;
-	for (size_t sent = 0; sent < sizeof(reset) - 1;) {
-		int ms = (int)ceil((deadline - monotime()) * 1000);
-		if (ms <= 0 || poll(&output, 1, ms) <= 0 || !(output.revents & POLLOUT))
-			break;
-		ssize_t n = tty_write(STDOUT_FILENO, reset + sent, sizeof(reset) - 1 - sent);
-		if (n <= 0)
-			break;
-		sent += n;
-	}
-	if (!restored)
-		dashboard_warning("could not restore terminal settings, run stty sane");
-	if (masked)
-		sigprocmask(SIG_SETMASK, &previous, NULL);
-}
-
-struct frame {
-	char data[16384];
-	size_t len, sent;
-};
-
-static bool enter(const struct termios *saved, struct frame *frame) {
+static bool enter(const struct termios *saved) {
 	struct termios mode = *saved;
 	mode.c_lflag &= ~(ECHO | ICANON);
 	// A terminal signal may flush pending input after pselect reports it.
 	mode.c_cc[VMIN] = mode.c_cc[VTIME] = 0;
-	if (tcsetattr(STDIN_FILENO, TCSANOW, &mode) == -1)
+	if (tcsetattr(STDIN_FILENO, TCSADRAIN, &mode) == -1)
 		return false;
-	static const char start[] = "\033[?1049h\033[?25l";
-	memcpy(frame->data, start, sizeof(start) - 1);
-	frame->len = sizeof(start) - 1;
-	frame->sent = 0;
+	if (fputs("\033[?1049h\033[?25l", stdout) == EOF || fflush(stdout) == EOF) {
+		leave(saved);
+		return false;
+	}
 	return true;
 }
 
-static bool compose(struct frame *frame, const struct view *v, const struct snapshot *s) {
+static bool display(const struct view *v, const struct snapshot *s) {
 	struct screen screen;
 	render(&screen, v, s);
-	// Keep each frame local. A stdio flush at exit can retry an interrupted
-	// terminal write and hang indefinitely when the reader has stopped.
-	size_t len = 0;
+	if (interrupted())
+		return false;
 	for (int i = 0; i < screen.count; i++) {
 		const char *prefix = v->once ? "" : i ? "\033[K\r\n" : "\033[H";
 		const char *suffix = v->once ? "\n" : i == screen.count - 1 ? "\033[K\033[J" : "";
-		int n = snprintf(frame->data + len, sizeof(frame->data) - len, "%s%s%s",
-		    prefix, screen.lines[i], suffix);
-		if (n < 0 || (size_t)n >= sizeof(frame->data) - len)
+		if (printf("%s%s%s", prefix, screen.lines[i], suffix) < 0)
 			return false;
-		len += n;
 	}
-	frame->len = len;
-	frame->sent = 0;
-	return true;
-}
-
-// Keep partial frames intact and let the event loop retry blocked writes.
-static bool send_frame(struct frame *frame, bool once) {
-	while (frame->sent < frame->len && !interrupted()) {
-		const char *p = frame->data + frame->sent;
-		size_t left = frame->len - frame->sent;
-		ssize_t n = once ? write(STDOUT_FILENO, p, left) : tty_write(STDOUT_FILENO, p, left);
-		if (n < 0 && errno == EINTR)
-			continue;
-		if (!once && n < 0 && errno == EAGAIN)
-			return true;
-		if (n <= 0)
-			return false;
-		frame->sent += n;
-	}
-	return true;
+	return fflush(stdout) == 0;
 }
 
 static const char *run(struct collector *c, struct view *v) {
@@ -220,12 +116,12 @@ static const char *run(struct collector *c, struct view *v) {
 			err(1, "sigaction");
 		sigaddset(&blocked, sig);
 	}
-	struct frame frame = {0};
+	setvbuf(stdout, NULL, _IOFBF, 16384);
 	if (v->once) {
 		const char *error = sample(c);
 		if (error || interrupted())
 			return error;
-		return compose(&frame, v, &c->data) && send_frame(&frame, true) ? NULL : "cannot write report";
+		return display(v, &c->data) ? NULL : "cannot write report";
 	}
 	// Defer resizes until pselect, but let quit and suspend interrupt probes.
 	if (sigprocmask(SIG_BLOCK, &blocked, &original) == -1)
@@ -235,8 +131,6 @@ static const char *run(struct collector *c, struct view *v) {
 		sigprocmask(SIG_SETMASK, &original, NULL);
 		return quit ? NULL : "cannot set terminal mode";
 	}
-	isolate_tty(STDOUT_FILENO);
-	isolate_tty(STDERR_FILENO);
 	waiting = original;
 	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++)
 		sigdelset(&waiting, signals[i]);
@@ -245,8 +139,7 @@ static const char *run(struct collector *c, struct view *v) {
 	sigprocmask(SIG_SETMASK, &active, NULL);
 
 	const char *error = NULL;
-	bool entered = false, sampled = false;
-	redraw = 1;
+	bool entered = false;
 	double next = 0;
 	while (!quit) {
 		if (suspend_requested) {
@@ -255,9 +148,8 @@ static const char *run(struct collector *c, struct view *v) {
 				continue;
 			}
 			if (entered)
-				leave(&saved, &blocked);
+				leave(&saved);
 			entered = false;
-			redraw = true;
 			next = 0;
 			if (!quit && !suspend_monitor()) {
 				error = "cannot suspend dashboard";
@@ -265,58 +157,43 @@ static const char *run(struct collector *c, struct view *v) {
 			}
 			continue;
 		}
-		if (!entered && !enter(&saved, &frame)) {
+		if (!entered && !enter(&saved)) {
 			if (interrupted())
 				continue;
 			error = "cannot set terminal mode";
 			break;
 		}
 		entered = true;
-		if (frame.sent == frame.len) {
-			// Space can arrive before the terminal accepts the startup sequence.
-			if (!sampled || (!v->paused && monotime() >= next)) {
-				// Start a new rate history after pause or suspension.
-				if (!next) {
-					c->previous = 0;
-					next = monotime();
-				}
-				error = sample(c);
-				if (interrupted()) {
-					error = NULL;
-					continue;
-				}
-				if (error)
-					break;
-				sampled = true;
-				next += v->delay;
-				if (next < monotime())
-					next = monotime() + v->delay;
+		if (!v->paused && monotime() >= next) {
+			// Start a new rate history after pause or suspension.
+			if (!next) {
+				c->previous = 0;
+				next = monotime();
 			}
-			struct winsize ws;
-			if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col && ws.ws_row) {
-				v->width = ws.ws_col;
-				v->height = ws.ws_row;
+			error = sample(c);
+			if (interrupted()) {
+				error = NULL;
+				continue;
 			}
-			if (!compose(&frame, v, &c->data)) {
-				error = "cannot format dashboard";
+			if (error)
 				break;
-			}
-			redraw = false;
+			next += v->delay;
+			if (next < monotime())
+				next = monotime() + v->delay;
 		}
-		if (!send_frame(&frame, false)) {
+		struct winsize ws;
+		if (ioctl(STDIN_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col && ws.ws_row) {
+			v->width = ws.ws_col;
+			v->height = ws.ws_row;
+		}
+		if (!display(v, &c->data)) {
 			if (interrupted())
 				continue;
 			error = "cannot write dashboard";
 			break;
 		}
 
-		// Finish partial output before drawing a newer view.
-		bool pending = frame.sent < frame.len;
-		if (!pending && redraw)
-			continue;
-		// With one byte free, a tty can signal writable but reject a CRLF.
-		// Retry on a timer while still accepting keys and signals immediately.
-		double remaining = pending ? 0.05 : fmax(0, next - monotime());
+		double remaining = fmax(0, next - monotime());
 		struct timespec timeout = {.tv_sec = (time_t)remaining};
 		timeout.tv_nsec = (long)((remaining - timeout.tv_sec) * 1e9);
 		fd_set input;
@@ -325,7 +202,7 @@ static const char *run(struct collector *c, struct view *v) {
 		// Avoid losing a signal between the flag check and an indefinite wait.
 		sigprocmask(SIG_BLOCK, &blocked, NULL);
 		int ready = interrupted() ? 0 :
-		    pselect(1, &input, NULL, NULL, v->paused && !pending ? NULL : &timeout, &waiting);
+		    pselect(1, &input, NULL, NULL, v->paused ? NULL : &timeout, &waiting);
 		int wait_error = errno;
 		sigprocmask(SIG_SETMASK, &active, NULL);
 		if (interrupted() || !ready || (ready < 0 && wait_error == EINTR))
@@ -334,7 +211,6 @@ static const char *run(struct collector *c, struct view *v) {
 			error = "cannot wait for input";
 			break;
 		}
-		redraw = true;
 		char key;
 		ssize_t n = read(STDIN_FILENO, &key, 1);
 		if (interrupted())
@@ -349,7 +225,7 @@ static const char *run(struct collector *c, struct view *v) {
 		}
 	}
 	if (entered)
-		leave(&saved, &blocked);
+		leave(&saved);
 	sigprocmask(SIG_SETMASK, &original, NULL);
 	return error;
 }
@@ -418,11 +294,7 @@ int main(int argc, char **argv) {
 		raise(sig);
 		return 128 + sig;
 	}
-	if (error) {
-		if (v.once)
-			errx(1, "%s", error);
-		dashboard_warning(error);
-		return 1;
-	}
+	if (error)
+		errx(1, "%s", error);
 	return 0;
 }

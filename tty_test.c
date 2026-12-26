@@ -45,7 +45,7 @@ static bool read_until(int master, const char *marker, long long deadline) {
 	}
 }
 
-static void check_output(int full) {
+int main(void) {
 	int master, slave, status;
 	struct winsize size = {.ws_row = 24, .ws_col = 80};
 	struct termios saved, after;
@@ -74,20 +74,18 @@ static void check_output(int full) {
 
 	if (!read_until(master, "\033[J", now_ms() + 15000))
 		goto stalled;
-	// Stop output with Ctrl-S, or fill the unread pty with repeated redraws.
-	char keys[100];
-	memset(keys, 'r', sizeof(keys));
-	if (!full)
-		keys[0] = saved.c_cc[VSTOP];
-	int count = full ? sizeof(keys) : 2;
-	if (write(master, keys, count) != count)
+	// With IXANY off, a redraw key must not release Ctrl-S.
+	char keys[] = {saved.c_cc[VSTOP], 'r'};
+	struct pollfd output = {.fd = master, .events = POLLIN};
+	if (write(master, keys, sizeof(keys)) != sizeof(keys) || poll(&output, 1, 200) != 0)
 		goto stalled;
-	usleep(200000);
+	if (write(master, &saved.c_cc[VSTART], 1) != 1 ||
+	    !read_until(master, "Persistent L2ARC", now_ms() + 2000))
+		goto stalled;
 	if (write(master, "q", 1) != 1)
 		goto stalled;
 	long long deadline = now_ms() + 2000;
-	// Only the full-buffer case should force an exit without a reader.
-	if (!full && !read_until(master, "\033[?25h\033[?1049l", deadline))
+	if (!read_until(master, "\033[?25h\033[?1049l", deadline))
 		goto stalled;
 	while (now_ms() < deadline) {
 		if (waitpid(pid, &status, WNOHANG) == pid)
@@ -97,18 +95,13 @@ static void check_output(int full) {
 stalled:
 	kill(pid, SIGKILL);
 	waitpid(pid, NULL, 0);
-	errx(1, "dashboard stalled with %s output", full ? "full" : "paused");
+	errx(1, "dashboard failed to pause, resume or reset the terminal");
 exited:
 	if (status || tcgetattr(slave, &after) || saved.c_lflag != after.c_lflag ||
 	    saved.c_iflag != after.c_iflag || flags != fcntl(slave, F_GETFL))
 		errx(1, "dashboard failed or terminal settings changed");
 	close(master);
 	close(slave);
-}
-
-int main(void) {
-	check_output(0);
-	check_output(1);
 	puts("terminal tests passed");
 	return 0;
 }
