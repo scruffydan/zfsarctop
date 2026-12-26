@@ -74,7 +74,7 @@ int main(void) {
 		_exit(1);
 	}
 
-	if (!read_until(master, "\033[J", now_ms() + 15000))
+	if (!read_until(master, " quit", now_ms() + 15000))
 		goto stalled;
 	// With IXANY off, a redraw key must not release Ctrl-S.
 	char keys[] = {saved.c_cc[VSTOP], 'r'};
@@ -83,6 +83,9 @@ int main(void) {
 		goto stalled;
 	if (write(master, &saved.c_cc[VSTART], 1) != 1 ||
 	    !read_until(master, "Persistent L2ARC", now_ms() + 2000))
+		goto stalled;
+	// Peak ends in column 80. Erasing there before returning would remove the k.
+	if (write(master, "r", 1) != 1 || !read_until(master, "Peak\r", now_ms() + 2000))
 		goto stalled;
 	if (write(master, "q", 1) != 1)
 		goto stalled;

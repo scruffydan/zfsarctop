@@ -107,9 +107,11 @@ static bool display(const struct view *v, const struct snapshot *s) {
 	if (interrupted())
 		return false;
 	for (int i = 0; i < screen.count; i++) {
-		const char *prefix = v->once ? "" : i ? "\033[K\r\n" : "\033[H";
-		const char *suffix = v->once ? "\n" : i == screen.count - 1 ? "\033[K\033[J" : "";
-		if (printf("%s%s%s", prefix, screen.lines[i], suffix) < 0)
+		// A full row leaves the cursor on its last cell. Erase before writing.
+		const char *move = i ? "\r\n" : "\033[H";
+		const char *erase = i == screen.count - 1 ? "\033[J" : "\033[K";
+		const char *line = screen.lines[i];
+		if ((v->once ? puts(line) : printf("%s%s%s", move, erase, line)) < 0)
 			return false;
 	}
 	return fflush(stdout) == 0;
