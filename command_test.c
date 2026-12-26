@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: BSD-2-Clause
+#include "zatop.h"
+
+#ifdef __FreeBSD__
+#include <sys/procctl.h>
+#endif
+#include <sys/wait.h>
+#include <err.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static volatile sig_atomic_t cancelled;
+
+static void
+cancel(int sig)
+{
+	cancelled = sig;
+}
+
+bool
+interrupted(void)
+{
+	return cancelled != 0;
+}
+
+int
+main(int argc, char **argv)
+{
+	if (argc > 1) {
+		// A tty-generated Ctrl-Z must not stop the probe alongside zatop.
+		if (getpgrp() != getpid())
+			return 1;
+		if (!strcmp(argv[1], "signal"))
+			raise(SIGKILL);
+		if (!strcmp(argv[1], "interrupt")) {
+			// Never signal an unsuspecting shell if invoked directly.
+			pid_t parent = getppid();
+			if (argc != 3 || parent <= 1 || strtol(argv[2], NULL, 10) != parent)
+				return 1;
+			// Simulate timeout and a still-running child in its group.
+			pid_t child = fork();
+			if (child < 0)
+				return 1;
+			alarm(5);
+			if (child)
+				kill(parent, SIGUSR1);
+			pause();
+			return 1;
+		}
+		fputs("diagnostic", stderr);
+		fputs("probe", stdout);
+		return !strcmp(argv[1], "timeout") ? 124 : 0;
+	}
+	char *out = command((char *[]){argv[0], "probe", NULL});
+	if (!out || strcmp(out, "probe")) {
+		fprintf(stderr, "probe was not isolated or output was not captured\n");
+		free(out);
+		return 1;
+	}
+	free(out);
+	out = command((char *[]){argv[0], "timeout", NULL});
+	if (out || errno != ETIMEDOUT) {
+		fprintf(stderr, "timed-out probe returned partial data or wrong error\n");
+		free(out);
+		return 1;
+	}
+	errno = EACCES;
+	out = command((char *[]){argv[0], "signal", NULL});
+	if (out || errno != EIO) {
+		fprintf(stderr, "signal-killed probe returned a stale error\n");
+		free(out);
+		return 1;
+	}
+#ifdef __FreeBSD__
+	// Only FreeBSD adopts the grandchild in this test.
+	if (procctl(P_PID, 0, PROC_REAP_ACQUIRE, NULL) == -1 && errno != EBUSY)
+		err(1, "procctl");
+#endif
+	struct sigaction action = {.sa_handler = cancel};
+	sigemptyset(&action.sa_mask);
+	if (sigaction(SIGUSR1, &action, NULL) == -1)
+		err(1, "sigaction");
+	char pid[32];
+	snprintf(pid, sizeof(pid), "%ld", (long)getpid());
+	out = command((char *[]){argv[0], "interrupt", pid, NULL});
+	if (out || errno != EINTR || waitpid(-1, NULL, WNOHANG) != -1 || errno != ECHILD)
+		errx(1, "interrupted probe left children or returned the wrong error");
+	puts("command tests passed");
+	return 0;
+}

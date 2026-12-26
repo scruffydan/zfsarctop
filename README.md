@@ -1,20 +1,27 @@
 # ZFS ARC Top
 
-`zatop` is a read-only terminal monitor for OpenZFS on FreeBSD. It shows how
-often reads hit the RAM cache (ARC) or SSD cache (L2ARC), how much memory
-L2ARC-only headers use, and how much cache ZFS restored after a reboot.
+`zatop` is a read-only terminal monitor for OpenZFS on FreeBSD. Compare the
+latest and cumulative hit rates for the RAM cache (ARC) and SSD cache (L2ARC)
+side by side. Watch L2ARC reads and writes, check how much RAM its headers
+use, and see how much cache ZFS restored after a reboot.
 
 [Download for FreeBSD/amd64](https://github.com/scruffydan/zfsarctop/releases/latest) ·
 [Install](#install-on-freebsd) · [Controls](#controls-and-options) ·
+[Reading the display](#reading-the-display) ·
 [Build from source](#build-from-source)
 
-![Sample zatop dashboard with ARC and L2ARC usage, hit rates, and color graphs of read and write throughput](docs/zatop.png)
+![zatop showing current and cumulative hit rates for ARC and L2ARC, read and write graphs, and NVMe health](docs/zatop.png)
+
+In this sample dashboard, ARC served **75%** of lookups in the last two
+seconds and **98.5%** overall. L2ARC served **20%** of its own lookups in
+that interval and **25%** overall.
 
 ## Install on FreeBSD
 
-The prebuilt binary runs on FreeBSD/amd64 with OpenZFS. The live dashboard
-has been tested on FreeBSD 15.2. Check that `uname -m` prints `amd64`.
-You don't need Go or root access to try it.
+The prebuilt executable uses FreeBSD 14.4 system libraries and needs no
+extra runtime packages. We tested the live dashboard on FreeBSD 15.2 with
+OpenZFS. Check that `uname -m` prints `amd64`. On older releases or other
+architectures, [build from source](#build-from-source).
 
 ### Download and verify
 
@@ -64,12 +71,27 @@ man 1 zatop
 ## Controls and options
 
 Run `zatop` in a UTF-8 terminal. The dashboard refreshes every two seconds.
+At 76 columns or wider, the caches appear side by side. At 40 to 75 columns,
+they stack vertically. Use `zatop -1` for a plain-text report in a small
+window or a script.
 
 | Key | Action |
 | --- | --- |
 | **Space** | Pause or resume sampling |
 | **R** | Switch between I/O activity and rebuild statistics |
+| **Ctrl-Z** | Suspend under a job-control shell. Use `fg` to resume. |
 | **Q** | Quit and restore the terminal |
+
+Like FreeBSD `top`, zatop expects a terminal with blocking output. Quitting
+or suspending can wait for queued output to drain. If Ctrl-S pauses output,
+press Ctrl-Q to resume. Use Space to pause sampling.
+
+If a launcher sets standard output to nonblocking mode, a full terminal
+queue can cause the dashboard to exit with a write error.
+
+Each probe has a four-second timeout. If you interrupt a probe, `zatop`
+signals its process group and waits briefly for cleanup. A process stuck
+in kernel I/O may outlive the dashboard.
 
 ```sh
 zatop -d 5         # refresh every five seconds
@@ -79,15 +101,42 @@ zatop -n nvme0     # include this controller's SMART readings
 NO_COLOR=1 zatop   # disable color
 ```
 
+The refresh interval (`-d`) accepts whole seconds from 1 to 60. You can
+group short flags (`-1r`), use two dashes (`--1 --r`), or supply explicit
+values (`-1=true --r=false`). The last value for each option wins.
+
 Use `nvmecontrol devlist` to identify a controller. The optional SMART display
 needs permission to read its health log. If access fails, the dashboard
 continues without those readings. The program never invokes sudo.
 
 ## Reading the display
 
-- ARC and L2ARC counters cover the whole host. Each hit rate uses that cache's
-  own cumulative hits and misses. A 25% L2ARC hit rate means one in four L2ARC
-  lookups succeeded.
+### Hit rates
+
+Each cache has its own host-wide counters. Its hit rate is the number of
+hits divided by the sum of its hits and misses.
+
+| Field | What it measures |
+| --- | --- |
+| **Now** | Hit rate since the previous sample. |
+| **Total** | Hit rate since the counters were last reset. |
+| **Hits / misses** | The cumulative counts behind **Total**. |
+
+**Now** shows a dash on the first sample, after resuming, when a cache had
+no lookups, or when a counter reset. If lookups occurred and all missed,
+the rate is **0.00%**.
+
+If the ARC size, hit count or miss count is unavailable, `zatop` exits with
+an error. Other missing counters show a dash (`-`) for the affected values.
+If the size is known but the target or capacity is missing, the bar
+shows `Capacity unavailable`.
+
+With `-1`, redirected input or output, or `TERM=dumb`, `zatop` prints one
+report with cumulative hit rates. It shows L2ARC byte totals by default.
+Use `-1 -r` to see rebuild counters instead.
+
+### Capacity and activity
+
 - The ARC bar compares size with the adaptive RAM target. The L2ARC bar uses
   allocated bytes and combined cache device capacity across imported pools.
   L2-only header memory excludes headers shared with ARC.
@@ -98,7 +147,7 @@ continues without those readings. The program never invokes sudo.
 - **Current** is the rate since the previous sample. Each graph scales to
   its own **Peak** over the last 30 intervals (about a minute by default).
   Narrow windows hide older bars without changing the peak. A dash means
-  no rate is available yet. A single report (`-1`) shows cumulative bytes.
+  no rate is available yet.
 - Pool health and cache capacity refresh every ten seconds at most. SMART
   readings refresh at most once a minute and cover only the selected controller.
 
@@ -112,13 +161,15 @@ install, remove `/usr/local/bin/zatop` and `/usr/local/share/man/man1/zatop.1`.
 
 ## Build from source
 
-Build with Go 1.22 or newer and FreeBSD make. The executable uses base system
-commands and has no third-party Go dependencies.
+FreeBSD's base C compiler and `make` are enough to build `zatop`. The
+monitor uses the base system's `sysctl`, `zpool`, `timeout` and optional
+`nvmecontrol` commands.
+
+Clone the [repository](https://github.com/scruffydan/zfsarctop) with Git
+or download and unpack the source ZIP from GitHub's **Code** menu. Run
+these commands in the directory containing the `Makefile`.
 
 ```sh
-sudo pkg install go git
-git clone https://github.com/scruffydan/zfsarctop.git
-cd zfsarctop
 make test
 make
 ./zatop -1
@@ -128,27 +179,35 @@ sudo make install
 For a user-only install, replace `sudo make install` with
 `make install PREFIX="$HOME/.local"`. Start it with `~/.local/bin/zatop`.
 
-To update a source installation, run `git pull --ff-only`, `make test`, `make`
-and the same install command from the checkout. To uninstall, run
+To update, run `git pull --ff-only` in a Git checkout or unpack a fresh
+source archive. Repeat the build and installation steps. To uninstall, run
 `sudo make uninstall` or `make uninstall PREFIX="$HOME/.local"`, matching your
 original installation.
 
 ## Development
 
-`make test` runs Go tests and vet without a live pool. Fixtures in
-`testdata/` contain synthetic examples. To cross-compile for FreeBSD on x86-64
-and stage the files without installing on the build machine, use a clean
-checkout and run the following commands.
+`make test` checks probe isolation, the collector and the dashboard on
+FreeBSD or Linux without a live pool. Fixtures in `testdata/` contain
+synthetic examples. Live sampling requires FreeBSD with OpenZFS.
+On FreeBSD with ZFS loaded, `make test-tty` checks flow control and
+terminal restoration in a disposable pseudoterminal.
+
+For a small, stripped executable, run the following in a clean FreeBSD
+checkout. The second command stages the executable and manual under
+`stage/` without installing them system-wide.
 
 ```sh
-GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 make
+make CFLAGS=-Os LDFLAGS=-s
 make install DESTDIR="$PWD/stage" PREFIX=/usr/local
 ```
 
 ### Preparing a download
 
-The **FreeBSD downloads** workflow runs tests and builds a FreeBSD/amd64
-archive. A manual run produces a workflow artifact called `freebsd-amd64`.
+The [FreeBSD downloads workflow](.github/workflows/release.yml) runs the
+tests with sanitizers on Linux. It verifies the FreeBSD 14.4 base archive
+against a pinned SHA-256 digest, then uses its headers and libraries with
+Clang and LLD to cross-compile the stripped FreeBSD/amd64 executable.
+A manual run produces a workflow artifact called `freebsd-amd64`.
 Unzip it to get `zatop-freebsd-amd64.tar.gz` and `SHA256SUMS`.
 
 Pushing a tag such as `v0.1.0` also prepares a **draft** GitHub release with

@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd December 25, 2026
+.Dd December 26, 2026
 .Dt ZATOP 1
 .Os
 .Sh NAME
@@ -28,7 +28,9 @@ This is the default when input or output is redirected or
 .Ev TERM
 is set to
 .Dq dumb .
-The report shows cumulative byte counts in place of rates.
+The report shows cumulative L2ARC byte counts unless
+.Fl r
+selects rebuild counters.
 .It Fl d Ar seconds
 Refresh every 1 to 60 seconds.
 The default is 2.
@@ -43,6 +45,12 @@ The controller is selected explicitly and may cover devices outside ZFS.
 .It Fl r
 Start with persistent L2ARC rebuild counters visible.
 .El
+.Pp
+Short flags can be grouped, as in
+.Fl 1r .
+Options also accept two dashes and explicit values, as in
+.Ql zatop -1=true --r=false --d=5 --n=nvme0 .
+If an option is repeated, the last value applies.
 .Sh INTERACTIVE COMMANDS
 .Bl -tag -width "Space"
 .It Ic Space
@@ -51,9 +59,24 @@ The next sample starts a fresh rate history.
 .It Ic R
 Switch between I/O activity and rebuild statistics.
 This only changes the display.
+.It Ic Ctrl-Z
+Suspend when running under a shell with job control.
+Use
+.Ic fg
+to resume with a fresh rate history.
 .It Ic Q
 Quit.
 .El
+.Pp
+The dashboard expects blocking terminal output.
+Quitting or suspending can wait for queued output to drain.
+If Ctrl-S pauses output, press Ctrl-Q to resume.
+.Pp
+Each probe has a four-second timeout.
+When interrupted,
+.Nm
+signals the probe's process group and waits briefly for cleanup.
+A process stuck in kernel I/O may outlive the dashboard.
 .Sh DISPLAY
 The ARC bar shows the current size relative to its adaptive target.
 The L2ARC bar shows allocated space relative to combined cache capacity
@@ -61,9 +84,19 @@ across all pools.
 Pool status and capacity are sampled at most once every 10 seconds.
 SMART data is sampled at most once per minute.
 .Pp
-Hit rates use cumulative hits divided by hits plus misses for each
-cache separately.
-The ARC and L2ARC rates have different denominators.
+Each cache's hit rate is its hits divided by its hits plus misses.
+The Now value uses the changes since the previous sample.
+It shows a dash on the first sample, after resuming, when there were
+no lookups, or when a counter reset.
+The Total value uses cumulative counts.
+Single reports show only the cumulative hit rate for each cache.
+If the ARC size, hit count or miss count is unavailable,
+.Nm
+exits with an error.
+Other missing counters produce a dash for the affected values.
+If the size is known but the target or capacity is missing, the bar shows
+.Dq Capacity unavailable .
+.Pp
 L2-only headers count memory for entries tracked solely by L2ARC.
 This excludes shared ARC headers.
 .Pp
