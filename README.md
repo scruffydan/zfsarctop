@@ -12,9 +12,10 @@ L2ARC-only headers use, and how much cache ZFS restored after a reboot.
 
 ## Install on FreeBSD
 
-The prebuilt binary runs on FreeBSD/amd64 with OpenZFS. The live dashboard
-has been tested on FreeBSD 15.2. Check that `uname -m` prints `amd64`.
-You don't need Go or root access to try it.
+The Rust port targets FreeBSD 15.2/amd64 with OpenZFS. To try this branch,
+[build it from source](#build-from-source). The download below follows the
+latest published release and may still contain the Go version.
+Check that `uname -m` prints `amd64`. You can run the monitor without root.
 
 ### Download and verify
 
@@ -69,7 +70,17 @@ Run `zatop` in a UTF-8 terminal. The dashboard refreshes every two seconds.
 | --- | --- |
 | **Space** | Pause or resume sampling |
 | **R** | Switch between I/O activity and rebuild statistics |
+| **Ctrl-Z** | Suspend under a job-control shell. Use `fg` to resume |
 | **Q** | Quit and restore the terminal |
+
+Resuming starts a fresh rate history. Switching views keeps sampling unless
+you paused with Space.
+
+Like FreeBSD `top`, the dashboard expects blocking terminal output. It keeps
+your terminal's flow control settings. Quitting or suspending can wait for
+queued output to drain. If Ctrl-S pauses output, press Ctrl-Q to resume.
+A launcher that sets nonblocking output can cause a write error when the
+terminal queue fills.
 
 ```sh
 zatop -d 5         # refresh every five seconds
@@ -112,12 +123,14 @@ install, remove `/usr/local/bin/zatop` and `/usr/local/share/man/man1/zatop.1`.
 
 ## Build from source
 
-Build with Go 1.22 or newer and FreeBSD make. The executable uses base system
-commands and has no third-party Go dependencies.
+Use Rust 1.91 or newer, Cargo and FreeBSD make. Cargo fetches the locked
+`libc` bindings on the first build. The stripped executable uses FreeBSD
+system libraries and the base `sysctl`, `zpool`, `timeout` and optional
+`nvmecontrol` commands. Each probe has a four-second timeout.
 
 ```sh
-sudo pkg install go git
-git clone https://github.com/scruffydan/zfsarctop.git
+sudo pkg install rust git
+git clone -b port-to-rust https://github.com/scruffydan/zfsarctop.git
 cd zfsarctop
 make test
 make
@@ -135,20 +148,21 @@ original installation.
 
 ## Development
 
-`make test` runs Go tests and vet without a live pool. Fixtures in
-`testdata/` contain synthetic examples. To cross-compile for FreeBSD on x86-64
-and stage the files without installing on the build machine, use a clean
-checkout and run the following commands.
+On FreeBSD 15.2, `make test` checks the CLI, probe output and errors,
+collector, and dashboard using the synthetic fixtures in `testdata/`.
+It needs no live pool. With ZFS loaded, `make test-tty` runs the release
+binary in a disposable pseudoterminal to check flow control, pause,
+suspension, resume, and terminal restoration.
 
-```sh
-GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 make
-make install DESTDIR="$PWD/stage" PREFIX=/usr/local
-```
+To stage the executable and manual without installing system-wide, run
+`make install DESTDIR="$PWD/stage" PREFIX=/usr/local`.
 
 ### Preparing a download
 
-The **FreeBSD downloads** workflow runs tests and builds a FreeBSD/amd64
-archive. A manual run produces a workflow artifact called `freebsd-amd64`.
+The [FreeBSD downloads workflow](.github/workflows/release.yml) builds and
+tests in a FreeBSD 15.2/amd64 VM with ZFS, then packages the stripped
+executable, manual, README and license notices. A manual run produces a
+workflow artifact called `freebsd-amd64`.
 Unzip it to get `zatop-freebsd-amd64.tar.gz` and `SHA256SUMS`.
 
 Pushing a tag such as `v0.1.0` also prepares a **draft** GitHub release with
@@ -157,4 +171,4 @@ Review the draft and test the build on FreeBSD before publishing.
 
 ## License
 
-[BSD 2-Clause](LICENSE)
+[BSD 2-Clause](LICENSE) · [Third-party notices](THIRD-PARTY)

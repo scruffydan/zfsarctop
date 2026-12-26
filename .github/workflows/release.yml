@@ -16,22 +16,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - name: Test and build on FreeBSD 15.2/amd64
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
         with:
-          go-version: '1.27.5'
-          cache: false
-      - name: Test and vet
-        run: make test
-      - name: Cross-compile and package FreeBSD/amd64
-        env:
-          CGO_ENABLED: '0'
-          GOOS: freebsd
-          GOARCH: amd64
+          release: '15.2-zfs'
+          prepare: pkg install -y rust
+          run: |
+            set -eu
+            make test
+            make test-tty
+            ./zatop -1
+            ./zatop -1 -r
+      - name: Package FreeBSD/amd64
         run: |
-          go vet ./...
-          make
+          readelf -h zatop | grep -F 'UNIX - FreeBSD'
           mkdir -p dist
-          tar -czf dist/zatop-freebsd-amd64.tar.gz zatop zatop.1 LICENSE README.md
+          tar -czf dist/zatop-freebsd-amd64.tar.gz zatop zatop.1 LICENSE THIRD-PARTY README.md
           cd dist
           sha256sum zatop-freebsd-amd64.tar.gz > SHA256SUMS
           sha256sum -c SHA256SUMS
