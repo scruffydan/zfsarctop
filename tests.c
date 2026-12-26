@@ -332,7 +332,7 @@ test_display(void)
 			CHECK(find(&out, "L2-only headers"));
 			CHECK(find(&out, "Now") && find(&out, "Total  25.00%"));
 			CHECK(rebuild ? find(&out, "40.00 GiB") : find(&out, "31.9 C"));
-			if (v.width == MAX_WIDTH) {
+			if (v.width >= MAX_WIDTH) {
 				const char *rate = find(&out, "Hit rate");
 				const char *detail = find(&out, rebuild ? "Restored" : "Current");
 				CHECK(rate && columns(rate) == SUMMARY_WIDTH);

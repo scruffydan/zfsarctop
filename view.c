@@ -88,7 +88,7 @@ static struct text meter(int width, struct counter used, uint64_t total) {
 	double fraction = (double)used.value / total;
 	int length = width - 10;
 	int fill = fraction >= 1 ? length : (int)(fraction * length + 0.5);
-	char bar[MAX_WIDTH];
+	char bar[SUMMARY_WIDTH];
 	memset(bar, '#', fill);
 	memset(bar + fill, '.', length - fill);
 	return format("[%.*s] %6.1f%%", length, bar, 100 * fraction);
