@@ -12,6 +12,7 @@
 #endif
 #include <err.h>
 #include <errno.h>
+#include <getopt.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -258,17 +259,34 @@ static int usage(int status) {
 int main(int argc, char **argv) {
 	struct view v = {.width = 80, .height = 24, .delay = 2};
 	struct collector c = {0};
-	if (argc == 2 && !strcmp(argv[1], "--help"))
-		return usage(0);
-	int opt;
-	while ((opt = getopt(argc, argv, "1hrd:n:")) != -1) {
-		// Also accept the previous -d=5 and -n=nvme0 forms.
-		if ((opt == 'd' || opt == 'n') && optarg[0] == '=')
+	// Go accepted either one or two dashes and explicit boolean values.
+	static const struct option options[] = {
+		{"1", optional_argument, NULL, '1'}, {"r", optional_argument, NULL, 'r'},
+		{"d", required_argument, NULL, 'd'}, {"n", required_argument, NULL, 'n'},
+		{"h", no_argument, NULL, 'h'}, {"help", no_argument, NULL, 'h'}, {0}
+	};
+	int opt, index = -1;
+	while ((opt = getopt_long_only(argc, argv, "+1hrd:n:", options, &index)) != -1) {
+		// The parser leaves '=' intact in groups (-1d=5) and separate values (-d =5).
+		if ((opt == 'd' || opt == 'n') && optarg[0] == '=' &&
+		    (index < 0 || optarg == argv[optind - 1]))
 			optarg++;
+		index = -1;
 		switch (opt) {
-		case '1': v.once = true; break;
 		case 'h': return usage(0);
-		case 'r': v.rebuild = true; break;
+		case '1':
+		case 'r': {
+			bool *flag = opt == '1' ? &v.once : &v.rebuild;
+			if (!optarg || !strcmp(optarg, "1") || !strcmp(optarg, "t") || !strcmp(optarg, "T") ||
+			    !strcmp(optarg, "true") || !strcmp(optarg, "True") || !strcmp(optarg, "TRUE"))
+				*flag = true;
+			else if (!strcmp(optarg, "0") || !strcmp(optarg, "f") || !strcmp(optarg, "F") ||
+			    !strcmp(optarg, "false") || !strcmp(optarg, "False") || !strcmp(optarg, "FALSE"))
+				*flag = false;
+			else
+				return usage(1);
+			break;
+		}
 		case 'd': {
 			char *end;
 			long delay = strtol(optarg, &end, 10);

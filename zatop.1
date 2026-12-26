@@ -43,6 +43,12 @@ The controller is selected explicitly and may cover devices outside ZFS.
 .It Fl r
 Start with persistent L2ARC rebuild counters visible.
 .El
+.Pp
+Short flags can be grouped, as in
+.Fl 1r .
+Options also accept two dashes and explicit values, as in
+.Ql zatop -1=true --r=false --d=5 --n=nvme0 .
+If an option is repeated, the last value applies.
 .Sh INTERACTIVE COMMANDS
 .Bl -tag -width "Space"
 .It Ic Space

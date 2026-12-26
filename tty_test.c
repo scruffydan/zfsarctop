@@ -69,7 +69,8 @@ int main(void) {
 		if (dup2(slave, STDIN_FILENO) < 0 || dup2(slave, STDOUT_FILENO) < 0)
 			_exit(1);
 		close(slave);
-		execl("./zatop", "zatop", "-d", "60", NULL);
+		// Later Go-style boolean flags override the grouped short flags.
+		execl("./zatop", "zatop", "-1r", "--1=false", "-r=false", "--d=60", NULL);
 		_exit(1);
 	}
 

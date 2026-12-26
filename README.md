@@ -89,6 +89,10 @@ zatop -n nvme0     # include this controller's SMART readings
 NO_COLOR=1 zatop   # disable color
 ```
 
+You can group short flags (`-1r`) or use two dashes (`--1 --r`).
+For compatibility with the Go version, `zatop -1=true --r=false --d=5 --n=nvme0`
+also works. The last value for each option wins.
+
 Use `nvmecontrol devlist` to identify a controller. The optional SMART display
 needs permission to read its health log. If access fails, the dashboard
 continues without those readings. The program never invokes sudo.
