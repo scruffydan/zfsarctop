@@ -36,7 +36,8 @@ static const char *parse_arc(char *text, struct counter *stats) {
 	while ((line = strsep(&text, "\n"))) {
 		if (strncmp(line, prefix, sizeof(prefix) - 1))
 			continue;
-		char *key = strsep(&line, ":") + (sizeof(prefix) - 1);
+		line += sizeof(prefix) - 1;
+		char *key = strsep(&line, ":");
 		if (!line)
 			continue;
 		line += strspn(line, " \t");

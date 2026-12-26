@@ -9,6 +9,7 @@
 #include <sys/sysctl.h>
 #include <sys/user.h>
 #endif
+#include <err.h>
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
@@ -124,9 +125,7 @@ static bool display(const struct view *v, const struct snapshot *s) {
 }
 
 static const char *run(struct collector *c, struct view *v) {
-	// Defer resizes until pselect, but allow quit and suspend to interrupt
-	// slow probes and terminal writes. Block all handled signals between
-	// checking the flags and waiting, even when paused indefinitely.
+	// One-shot reports only catch quit signals to clean up running probes.
 	const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGWINCH, SIGTSTP, SIGPIPE};
 	sigset_t blocked, original, waiting, active;
 	struct sigaction old, action = {.sa_handler = handle_signal};
@@ -139,7 +138,7 @@ static const char *run(struct collector *c, struct view *v) {
 		// Preserve signals ignored by nohup or the launching shell.
 		if (sigaction(sig, NULL, &old) == -1 ||
 		    (old.sa_handler != SIG_IGN && sigaction(sig, &action, NULL) == -1))
-			return "cannot install signal handler";
+			err(1, "sigaction");
 		sigaddset(&blocked, sig);
 	}
 	if (v->once) {
@@ -148,12 +147,14 @@ static const char *run(struct collector *c, struct view *v) {
 			return error;
 		return display(v, &c->data) ? NULL : "cannot write report";
 	}
-	struct termios saved;
-	if (tcgetattr(STDIN_FILENO, &saved) == -1)
-		return quit ? NULL : "cannot set terminal mode";
+	// Defer resizes until pselect, but let quit and suspend interrupt probes.
 	if (sigprocmask(SIG_BLOCK, &blocked, &original) == -1)
 		return "cannot block terminal signals";
-
+	struct termios saved;
+	if (tcgetattr(STDIN_FILENO, &saved) == -1) {
+		sigprocmask(SIG_SETMASK, &original, NULL);
+		return quit ? NULL : "cannot set terminal mode";
+	}
 	waiting = original;
 	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++)
 		sigdelset(&waiting, signals[i]);
@@ -174,7 +175,7 @@ static const char *run(struct collector *c, struct view *v) {
 				leave(&saved, &blocked);
 			entered = false;
 			next = 0;
-			if (!suspend_monitor()) {
+			if (!quit && !suspend_monitor()) {
 				error = "cannot suspend dashboard";
 				break;
 			}
@@ -222,6 +223,7 @@ static const char *run(struct collector *c, struct view *v) {
 		fd_set input;
 		FD_ZERO(&input);
 		FD_SET(STDIN_FILENO, &input);
+		// Avoid losing a signal between the flag check and an indefinite wait.
 		sigprocmask(SIG_BLOCK, &blocked, NULL);
 		int ready = interrupted() ? 0 :
 		    pselect(1, &input, NULL, NULL, v->paused ? NULL : &timeout, &waiting);
@@ -262,11 +264,6 @@ static int usage(int status) {
 	return status;
 }
 
-static int fail(const char *reason) {
-	fprintf(stderr, "zatop: %s\n", reason);
-	return 1;
-}
-
 int main(int argc, char **argv) {
 	struct view v = {.width = 80, .height = 24, .delay = 2};
 	struct collector c = {0};
@@ -285,14 +282,14 @@ int main(int argc, char **argv) {
 			char *end;
 			long delay = strtol(optarg, &end, 10);
 			if (*end || delay < 1 || delay > 60)
-				return fail("expected an interval from 1 to 60 seconds");
+				errx(1, "expected an interval from 1 to 60 seconds");
 			v.delay = (int)delay;
 			break;
 		}
 		case 'n':
 			if (strncmp(optarg, "nvme", 4) || !optarg[4] ||
 			    optarg[4 + strspn(optarg + 4, "0123456789")])
-				return fail("expected a controller name such as nvme0");
+				errx(1, "expected a controller name such as nvme0");
 			c.nvme = optarg;
 			break;
 		default: return usage(1);
@@ -302,7 +299,7 @@ int main(int argc, char **argv) {
 		return usage(1);
 	struct utsname host;
 	if (uname(&host) || strcmp(host.sysname, "FreeBSD"))
-		return fail("live sampling requires FreeBSD with OpenZFS");
+		errx(1, "live sampling requires FreeBSD with OpenZFS");
 	host.release[strcspn(host.release, "-")] = '\0';
 	snprintf(v.system, sizeof(v.system), "FreeBSD %.16s", host.release);
 	const char *term = getenv("TERM"), *no_color = getenv("NO_COLOR");
@@ -311,10 +308,8 @@ int main(int argc, char **argv) {
 	v.color = !v.once && (!no_color || !*no_color);
 
 	// Probes need waitpid status even if the launcher auto-reaps children.
-	if (signal(SIGCHLD, SIG_DFL) == SIG_ERR) {
-		perror("zatop: SIGCHLD");
-		return 1;
-	}
+	if (signal(SIGCHLD, SIG_DFL) == SIG_ERR)
+		err(1, "SIGCHLD");
 	const char *error = run(&c, &v);
 	// Reap the isolated probe group before propagating a report interrupt.
 	if (v.once && quit) {
@@ -323,5 +318,7 @@ int main(int argc, char **argv) {
 		raise(sig);
 		return 128 + sig;
 	}
-	return error ? fail(error) : 0;
+	if (error)
+		errx(1, "%s", error);
+	return 0;
 }
