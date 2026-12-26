@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Test the collector and dashboard
-        run: make test CC=clang CFLAGS="-O1 -g -Werror -fsanitize=address,undefined"
+        run: make test CC=clang CFLAGS="-O1 -g -Werror -fsanitize=address,undefined -fno-sanitize-recover=undefined"
       - name: Cross-compile and package FreeBSD/amd64
         run: |
           root="$RUNNER_TEMP/freebsd"

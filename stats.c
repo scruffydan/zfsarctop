@@ -168,6 +168,7 @@ sample(struct collector *c)
 	char *raw = probe("/sbin/sysctl", "kstat.zfs.misc.arcstats");
 	if (!raw) {
 		switch (errno) {
+		case EINTR: return "reading ARC counters interrupted";
 		case ETIMEDOUT: return "reading ARC counters timed out";
 		case ENOENT: return "cannot find /usr/bin/timeout or /sbin/sysctl";
 		case EACCES: return "cannot execute /usr/bin/timeout or /sbin/sysctl";

@@ -48,7 +48,7 @@ watch_signal(int sig)
 }
 
 static bool
-suspend_monitor(void)
+can_suspend(void)
 {
 #ifdef __FreeBSD__
 	// FreeBSD can honor a self-sent SIGTSTP even in a new session with
@@ -56,15 +56,23 @@ suspend_monitor(void)
 	int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
 	struct kinfo_proc proc;
 	size_t len = sizeof(proc);
-	if (sysctl(mib, 4, &proc, &len, NULL, 0) == -1 ||
-	    len != sizeof(proc) || proc.ki_jobc == 0)
-		return true;
+	return sysctl(mib, 4, &proc, &len, NULL, 0) == 0 &&
+	    len == sizeof(proc) && proc.ki_jobc > 0;
+#else
+	return true;
 #endif
+}
+
+static bool
+suspend_monitor(void)
+{
 	struct sigaction old, action = {.sa_handler = SIG_DFL};
 	sigemptyset(&action.sa_mask);
 	if (sigaction(SIGTSTP, &action, &old) == -1)
 		return false;
-	int result = raise(SIGTSTP);
+	// Coalesce Ctrl-Z presses received while restoring the terminal.
+	suspend_requested = 0;
+	int result = quit ? 0 : raise(SIGTSTP);
 	return sigaction(SIGTSTP, &old, NULL) == 0 && result == 0;
 }
 
@@ -167,28 +175,42 @@ monitor(struct collector *c, struct view *v)
 
 	struct termios saved;
 	const char *error = NULL;
-	if (tcgetattr(STDIN_FILENO, &saved) == -1 || !enter(&saved, &blocked)) {
+	if (tcgetattr(STDIN_FILENO, &saved) == -1) {
 		error = quit ? NULL : "cannot set terminal mode";
 		goto done;
 	}
+	bool entered = false;
 	double next = monotime();
 	while (!quit) {
 		if (suspend_requested) {
-			suspend_requested = 0;
-			leave(&saved, &blocked);
+			if (!can_suspend()) {
+				suspend_requested = 0;
+				continue;
+			}
+			if (entered) {
+				leave(&saved, &blocked);
+				entered = false;
+			}
 			if (quit)
-				goto done;
-			bool resumed = suspend_monitor();
-			if (quit)
-				goto done;
-			if (!resumed || !enter(&saved, &blocked)) {
-				error = quit ? NULL : "cannot resume terminal";
-				goto done;
+				break;
+			if (!suspend_monitor()) {
+				error = "cannot suspend dashboard";
+				break;
 			}
 			if (!v->paused) {
 				c->previous = 0;
 				next = monotime();
 			}
+			continue;
+		}
+		if (!entered) {
+			if (!enter(&saved, &blocked)) {
+				if (interrupted())
+					continue;
+				error = "cannot set terminal mode";
+				break;
+			}
+			entered = true;
 		}
 		if (!v->paused && monotime() >= next) {
 			error = sample(c);
@@ -252,7 +274,8 @@ monitor(struct collector *c, struct view *v)
 			}
 		}
 	}
-	leave(&saved, &blocked);
+	if (entered)
+		leave(&saved, &blocked);
 done:
 	sigprocmask(SIG_SETMASK, &original, NULL);
 	return error;
@@ -324,6 +347,11 @@ main(int argc, char **argv)
 		v.once = true;
 	v.color = !v.once && (!no_color || !*no_color);
 
+	// Probes need waitpid status even if the launcher auto-reaps children.
+	if (signal(SIGCHLD, SIG_DFL) == SIG_ERR) {
+		perror("zatop: SIGCHLD");
+		return 1;
+	}
 	const char *error;
 	if (v.once) {
 		// Reap the isolated probe group before propagating a report interrupt.

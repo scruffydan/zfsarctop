@@ -22,7 +22,7 @@ main(int argc, char **argv)
 		if (getpgrp() != getpid())
 			return 1;
 		if (!strcmp(argv[1], "signal"))
-			raise(SIGTERM);
+			raise(SIGKILL);
 		fputs("diagnostic", stderr);
 		fputs("probe", stdout);
 		return !strcmp(argv[1], "timeout") ? 124 : 0;
