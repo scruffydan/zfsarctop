@@ -4,6 +4,7 @@
 #include <sys/types.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
+#include <sys/stat.h>
 #include <sys/utsname.h>
 #ifdef __FreeBSD__
 #include <sys/sysctl.h>
@@ -21,7 +22,7 @@
 #include <termios.h>
 #include <unistd.h>
 
-static volatile sig_atomic_t quit, suspend_requested;
+static volatile sig_atomic_t quit, suspend_requested, redraw;
 
 double monotime(void) {
 	struct timespec ts;
@@ -32,7 +33,9 @@ double monotime(void) {
 static void handle_signal(int sig) {
 	if (sig == SIGTSTP)
 		suspend_requested = 1;
-	else if (sig != SIGWINCH)
+	else if (sig == SIGWINCH)
+		redraw = 1;
+	else
 		quit = sig;
 }
 
@@ -65,8 +68,25 @@ bool interrupted(void) {
 	return quit || suspend_requested;
 }
 
-// The shell can share stdout's file status flags. Only change them for
-// the duration of a single write, never across a wait or a suspension.
+// A dup shares status flags with the shell. Reopen the same device instead,
+// checking its identity before sending any data to the new descriptor.
+static void isolate_tty(int fd) {
+	struct stat original, opened;
+	const char *path = ttyname(fd);
+	if (!path || fstat(fd, &original) || (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY)
+		return;
+	int out = open(path, O_WRONLY | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+	if (out == -1)
+		return;
+	if (fstat(out, &opened) == 0 && S_ISCHR(opened.st_mode) &&
+	    original.st_dev == opened.st_dev && original.st_ino == opened.st_ino &&
+	    original.st_rdev == opened.st_rdev)
+		(void)dup2(out, fd);
+	close(out);
+}
+
+// Exclusive terminals and restricted accounts may not allow reopening.
+// In that case restore the inherited flags immediately after each write.
 static ssize_t tty_write(const char *data, size_t len) {
 	int flags = fcntl(STDOUT_FILENO, F_GETFL);
 	if (flags == -1)
@@ -153,8 +173,7 @@ static bool compose(struct frame *frame, const struct view *v, const struct snap
 	return true;
 }
 
-// Keep partial frames intact. On backpressure the dashboard waits for
-// either keyboard input or a writable tty, even during initial setup.
+// Keep partial frames intact and let the event loop retry blocked writes.
 static bool send_frame(struct frame *frame, bool once) {
 	while (frame->sent < frame->len && !interrupted()) {
 		const char *p = frame->data + frame->sent;
@@ -203,6 +222,8 @@ static const char *run(struct collector *c, struct view *v) {
 		sigprocmask(SIG_SETMASK, &original, NULL);
 		return quit ? NULL : "cannot set terminal mode";
 	}
+	isolate_tty(STDOUT_FILENO);
+	isolate_tty(STDERR_FILENO);
 	waiting = original;
 	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++)
 		sigdelset(&waiting, signals[i]);
@@ -211,7 +232,8 @@ static const char *run(struct collector *c, struct view *v) {
 	sigprocmask(SIG_SETMASK, &active, NULL);
 
 	const char *error = NULL;
-	bool entered = false, redraw = true;
+	bool entered = false;
+	redraw = 1;
 	double next = 0;
 	while (!quit) {
 		if (suspend_requested) {
@@ -238,7 +260,8 @@ static const char *run(struct collector *c, struct view *v) {
 		}
 		entered = true;
 		if (frame.sent == frame.len) {
-			if (!v->paused && monotime() >= next) {
+			// Space can arrive before the terminal accepts the startup sequence.
+			if (!c->data.at || (!v->paused && monotime() >= next)) {
 				// Start a new rate history after pause or suspension.
 				if (!next) {
 					c->previous = 0;
@@ -277,31 +300,26 @@ static const char *run(struct collector *c, struct view *v) {
 		bool pending = frame.sent < frame.len;
 		if (!pending && redraw)
 			continue;
-		double remaining = fmax(0, next - monotime());
+		// With one byte free, a tty can signal writable but reject a CRLF.
+		// Retry on a timer while still accepting keys and signals immediately.
+		double remaining = pending ? 0.05 : fmax(0, next - monotime());
 		struct timespec timeout = {.tv_sec = (time_t)remaining};
 		timeout.tv_nsec = (long)((remaining - timeout.tv_sec) * 1e9);
-		fd_set input, output;
-		FD_ZERO(&output);
-		FD_SET(STDOUT_FILENO, &output);
+		fd_set input;
 		FD_ZERO(&input);
 		FD_SET(STDIN_FILENO, &input);
 		// Avoid losing a signal between the flag check and an indefinite wait.
 		sigprocmask(SIG_BLOCK, &blocked, NULL);
 		int ready = interrupted() ? 0 :
-		    pselect(2, &input, pending ? &output : NULL, NULL,
-		        pending || v->paused ? NULL : &timeout, &waiting);
+		    pselect(1, &input, NULL, NULL, v->paused && !pending ? NULL : &timeout, &waiting);
 		int wait_error = errno;
 		sigprocmask(SIG_SETMASK, &active, NULL);
-		if (ready < 0 && wait_error == EINTR)
-			redraw = true;
 		if (interrupted() || !ready || (ready < 0 && wait_error == EINTR))
 			continue;
 		if (ready < 0) {
 			error = "cannot wait for input";
 			break;
 		}
-		if (!FD_ISSET(STDIN_FILENO, &input))
-			continue;
 		redraw = true;
 		char key;
 		ssize_t n = read(STDIN_FILENO, &key, 1);

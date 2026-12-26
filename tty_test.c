@@ -8,6 +8,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <termios.h>
 #include <unistd.h>
@@ -23,11 +24,15 @@ static void check_output(int full) {
 	if (tcsetattr(slave, TCSANOW, &saved))
 		err(1, "tcsetattr");
 	int flags = fcntl(slave, F_GETFL);
+	if (flags == -1)
+		err(1, "F_GETFL");
 	pid_t pid = fork();
 	if (pid < 0)
 		err(1, "fork");
 	if (!pid) {
 		close(master);
+		if (setenv("TERM", "xterm", 1))
+			_exit(1);
 		if (dup2(slave, STDIN_FILENO) < 0 || dup2(slave, STDOUT_FILENO) < 0)
 			_exit(1);
 		close(slave);
@@ -56,10 +61,19 @@ static void check_output(int full) {
 	usleep(200000);
 	if (write(master, "q", 1) != 1)
 		goto stalled;
+	used = 0;
 	for (int i = 0; i < 40; i++) {
+		// Drain resumed output during shutdown. Only the full-buffer case
+		// should force the dashboard to exit without a reader.
+		if (full)
+			usleep(50000);
+		else if (poll(&output, 1, 50) > 0) {
+			ssize_t n = read(master, buf + used, sizeof(buf) - used - 1);
+			if (n > 0)
+				used += n;
+		}
 		if (waitpid(pid, &status, WNOHANG) == pid)
 			goto exited;
-		usleep(50000);
 	}
 stalled:
 	kill(pid, SIGKILL);
@@ -70,7 +84,6 @@ exited:
 	    saved.c_iflag != after.c_iflag || flags != fcntl(slave, F_GETFL))
 		errx(1, "dashboard failed or terminal settings changed");
 	if (!full) {
-		used = 0;
 		while (poll(&output, 1, 100) > 0) {
 			ssize_t n = read(master, buf + used, sizeof(buf) - used - 1);
 			if (n <= 0)
