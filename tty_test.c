@@ -7,11 +7,43 @@
 #include <libutil.h>
 #include <poll.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <termios.h>
+#include <time.h>
 #include <unistd.h>
+
+static long long now_ms(void) {
+	struct timespec t;
+	if (clock_gettime(CLOCK_MONOTONIC, &t))
+		err(1, "clock_gettime");
+	return t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+}
+
+// Keep enough bytes to recognize an escape sequence split across reads.
+static bool read_until(int master, const char *marker, long long deadline) {
+	struct pollfd output = {.fd = master, .events = POLLIN};
+	char buf[4096];
+	size_t used = 0, overlap = strlen(marker) - 1;
+	for (;;) {
+		long long left = deadline - now_ms();
+		if (left <= 0 || poll(&output, 1, (int)left) <= 0)
+			return false;
+		ssize_t n = read(master, buf + used, sizeof(buf) - used - 1);
+		if (n <= 0)
+			return false;
+		used += n;
+		buf[used] = 0;
+		if (strstr(buf, marker))
+			return true;
+		if (used > overlap) {
+			memmove(buf, buf + used - overlap, overlap);
+			used = overlap;
+		}
+	}
+}
 
 static void check_output(int full) {
 	int master, slave, status;
@@ -40,40 +72,27 @@ static void check_output(int full) {
 		_exit(1);
 	}
 
-	char buf[16384] = {0};
-	size_t used = 0;
-	struct pollfd output = {.fd = master, .events = POLLIN};
-	while (!strstr(buf, "\033[J")) {
-		if (poll(&output, 1, 15000) <= 0)
-			goto stalled;
-		ssize_t n = read(master, buf + used, sizeof(buf) - used - 1);
-		if (n <= 0)
-			goto stalled;
-		used += n;
-	}
+	if (!read_until(master, "\033[J", now_ms() + 15000))
+		goto stalled;
 	// Stop output with Ctrl-S, or fill the unread pty with repeated redraws.
-	memset(buf, 'r', 100);
+	char keys[100];
+	memset(keys, 'r', sizeof(keys));
 	if (!full)
-		buf[0] = saved.c_cc[VSTOP];
-	int keys = full ? 100 : 2;
-	if (write(master, buf, keys) != keys)
+		keys[0] = saved.c_cc[VSTOP];
+	int count = full ? sizeof(keys) : 2;
+	if (write(master, keys, count) != count)
 		goto stalled;
 	usleep(200000);
 	if (write(master, "q", 1) != 1)
 		goto stalled;
-	used = 0;
-	for (int i = 0; i < 40; i++) {
-		// Drain resumed output during shutdown. Only the full-buffer case
-		// should force the dashboard to exit without a reader.
-		if (full)
-			usleep(50000);
-		else if (poll(&output, 1, 50) > 0) {
-			ssize_t n = read(master, buf + used, sizeof(buf) - used - 1);
-			if (n > 0)
-				used += n;
-		}
+	long long deadline = now_ms() + 2000;
+	// Only the full-buffer case should force an exit without a reader.
+	if (!full && !read_until(master, "\033[?25h\033[?1049l", deadline))
+		goto stalled;
+	while (now_ms() < deadline) {
 		if (waitpid(pid, &status, WNOHANG) == pid)
 			goto exited;
+		usleep(50000);
 	}
 stalled:
 	kill(pid, SIGKILL);
@@ -83,17 +102,6 @@ exited:
 	if (status || tcgetattr(slave, &after) || saved.c_lflag != after.c_lflag ||
 	    saved.c_iflag != after.c_iflag || flags != fcntl(slave, F_GETFL))
 		errx(1, "dashboard failed or terminal settings changed");
-	if (!full) {
-		while (poll(&output, 1, 100) > 0) {
-			ssize_t n = read(master, buf + used, sizeof(buf) - used - 1);
-			if (n <= 0)
-				break;
-			used += n;
-		}
-		buf[used] = 0;
-		if (!strstr(buf, "\033[?25h\033[?1049l"))
-			errx(1, "cursor or screen not restored after Ctrl-S");
-	}
 	close(master);
 	close(slave);
 }

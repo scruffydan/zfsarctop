@@ -73,7 +73,8 @@ bool interrupted(void) {
 static void isolate_tty(int fd) {
 	struct stat original, opened;
 	const char *path = ttyname(fd);
-	if (!path || fstat(fd, &original) || (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDONLY)
+	int flags = fcntl(fd, F_GETFL);
+	if (!path || flags == -1 || (flags & O_ACCMODE) == O_RDONLY || fstat(fd, &original))
 		return;
 	int out = open(path, O_WRONLY | O_NOCTTY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
 	if (out == -1)
@@ -87,21 +88,32 @@ static void isolate_tty(int fd) {
 
 // Exclusive terminals and restricted accounts may not allow reopening.
 // In that case restore the inherited flags immediately after each write.
-static ssize_t tty_write(const char *data, size_t len) {
-	int flags = fcntl(STDOUT_FILENO, F_GETFL);
+static ssize_t tty_write(int fd, const char *data, size_t len) {
+	int flags = fcntl(fd, F_GETFL);
 	if (flags == -1)
 		return -1;
 	if (flags & O_NONBLOCK)
-		return write(STDOUT_FILENO, data, len);
-	if (fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) == -1)
+		return write(fd, data, len);
+	if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1)
 		return -1;
-	ssize_t n = write(STDOUT_FILENO, data, len);
+	ssize_t n = write(fd, data, len);
 	int saved = errno;
-	while (fcntl(STDOUT_FILENO, F_SETFL, flags) == -1)
+	while (fcntl(fd, F_SETFL, flags) == -1)
 		if (errno != EINTR)
 			return -1;
 	errno = saved;
 	return n;
+}
+
+// A terminal that rejected the screen reset can also block stderr.
+static void dashboard_warning(const char *message) {
+	if (!isatty(STDERR_FILENO)) {
+		warnx("%s", message);
+		return;
+	}
+	char line[256];
+	snprintf(line, sizeof(line), "zatop: %s\n", message);
+	(void)tty_write(STDERR_FILENO, line, strlen(line));
 }
 
 static void leave(const struct termios *saved, const sigset_t *blocked) {
@@ -115,8 +127,7 @@ static void leave(const struct termios *saved, const sigset_t *blocked) {
 		mode.c_iflag &= ~IXON;
 		(void)tcsetattr(STDIN_FILENO, TCSANOW, &mode);
 	}
-	if (tcsetattr(STDIN_FILENO, TCSANOW, saved) == -1)
-		warnx("could not restore terminal settings, run stty sane");
+	bool restored = tcsetattr(STDIN_FILENO, TCSANOW, saved) == 0;
 	// A stopped terminal or full pty must not hold up shutdown.
 	static const char reset[] = "\033[0m\033[?25h\033[?1049l";
 	struct pollfd output = {.fd = STDOUT_FILENO, .events = POLLOUT};
@@ -125,11 +136,13 @@ static void leave(const struct termios *saved, const sigset_t *blocked) {
 		int ms = (int)ceil((deadline - monotime()) * 1000);
 		if (ms <= 0 || poll(&output, 1, ms) <= 0 || !(output.revents & POLLOUT))
 			break;
-		ssize_t n = tty_write(reset + sent, sizeof(reset) - 1 - sent);
+		ssize_t n = tty_write(STDOUT_FILENO, reset + sent, sizeof(reset) - 1 - sent);
 		if (n <= 0)
 			break;
 		sent += n;
 	}
+	if (!restored)
+		dashboard_warning("could not restore terminal settings, run stty sane");
 	if (masked)
 		sigprocmask(SIG_SETMASK, &previous, NULL);
 }
@@ -178,7 +191,7 @@ static bool send_frame(struct frame *frame, bool once) {
 	while (frame->sent < frame->len && !interrupted()) {
 		const char *p = frame->data + frame->sent;
 		size_t left = frame->len - frame->sent;
-		ssize_t n = once ? write(STDOUT_FILENO, p, left) : tty_write(p, left);
+		ssize_t n = once ? write(STDOUT_FILENO, p, left) : tty_write(STDOUT_FILENO, p, left);
 		if (n < 0 && errno == EINTR)
 			continue;
 		if (!once && n < 0 && errno == EAGAIN)
@@ -232,7 +245,7 @@ static const char *run(struct collector *c, struct view *v) {
 	sigprocmask(SIG_SETMASK, &active, NULL);
 
 	const char *error = NULL;
-	bool entered = false;
+	bool entered = false, sampled = false;
 	redraw = 1;
 	double next = 0;
 	while (!quit) {
@@ -261,7 +274,7 @@ static const char *run(struct collector *c, struct view *v) {
 		entered = true;
 		if (frame.sent == frame.len) {
 			// Space can arrive before the terminal accepts the startup sequence.
-			if (!c->data.at || (!v->paused && monotime() >= next)) {
+			if (!sampled || (!v->paused && monotime() >= next)) {
 				// Start a new rate history after pause or suspension.
 				if (!next) {
 					c->previous = 0;
@@ -274,6 +287,7 @@ static const char *run(struct collector *c, struct view *v) {
 				}
 				if (error)
 					break;
+				sampled = true;
 				next += v->delay;
 				if (next < monotime())
 					next = monotime() + v->delay;
@@ -404,7 +418,11 @@ int main(int argc, char **argv) {
 		raise(sig);
 		return 128 + sig;
 	}
-	if (error)
-		errx(1, "%s", error);
+	if (error) {
+		if (v.once)
+			errx(1, "%s", error);
+		dashboard_warning(error);
+		return 1;
+	}
 	return 0;
 }
