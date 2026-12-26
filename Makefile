@@ -1,20 +1,24 @@
 # SPDX-License-Identifier: BSD-2-Clause
 PREFIX ?= /usr/local
 DESTDIR ?=
-GO ?= go
+CARGO ?= cargo
+RELEASE_DIR ?= target/release
 BINDIR = $(DESTDIR)$(PREFIX)/bin
 MAN1DIR = $(DESTDIR)$(PREFIX)/share/man/man1
 
-.PHONY: all test install uninstall clean
+.PHONY: all test test-tty install uninstall clean
 
 all: zatop
 
-zatop: go.mod main.go stats.go view.go
-	$(GO) build -trimpath -buildvcs=false -o zatop .
+zatop: Cargo.toml Cargo.lock src/main.rs src/probe.rs src/stats.rs src/terminal.rs src/view.rs
+	$(CARGO) build --release --locked
+	cp "$(RELEASE_DIR)/zatop" zatop
 
 test:
-	$(GO) test ./...
-	$(GO) vet ./...
+	$(CARGO) test --locked --bin zatop
+
+test-tty: zatop
+	$(CARGO) test --locked --test tty -- --ignored
 
 install: zatop
 	install -d "$(BINDIR)" "$(MAN1DIR)"
@@ -25,4 +29,5 @@ uninstall:
 	rm -f "$(BINDIR)/zatop" "$(MAN1DIR)/zatop.1"
 
 clean:
+	$(CARGO) clean
 	rm -f zatop
