@@ -263,7 +263,8 @@ test_graphs(void)
 	CHECK(strstr(out.lines[mid - 1], "   █") && strstr(out.lines[mid], "Read     ▄█"));
 	CHECK(strstr(out.lines[mid + 1], "▁▂██") && !*out.lines[mid + 2]);
 	CHECK(strstr(out.lines[mid + 4], "Write") && strstr(out.lines[mid + 4], "0 B/s"));
-	CHECK(strstr(out.lines[mid + 5], "▁▁ "));
+	// Two write samples after a reset align with the last two of four reads.
+	CHECK(strstr(out.lines[mid + 5], "▁▁ ") == out.lines[mid + 5] + 9);
 
 	s.reads = s.writes = (struct graph){{0, 1}, 2};
 	const int sizes[][3] = {{80,18,1}, {80,20,2}, {80,22,3}, {80,24,3}, {40,24,2}};
@@ -331,6 +332,12 @@ test_display(void)
 			CHECK(find(&out, "L2-only headers"));
 			CHECK(find(&out, "Now") && find(&out, "Total  25.00%"));
 			CHECK(rebuild ? find(&out, "40.00 GiB") : find(&out, "31.9 C"));
+			if (v.width == MAX_WIDTH) {
+				const char *rate = find(&out, "Hit rate");
+				const char *detail = find(&out, rebuild ? "Restored" : "Current");
+				CHECK(rate && columns(rate) == SUMMARY_WIDTH);
+				CHECK(detail && columns(detail) == (rebuild ? SUMMARY_WIDTH : MAX_WIDTH));
+			}
 			for (int i = 0; i < out.count; i++)
 				CHECK(columns(out.lines[i]) <= v.width);
 		}

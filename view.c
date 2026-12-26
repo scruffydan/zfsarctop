@@ -11,7 +11,7 @@ static int clamp(int n, int low, int high) {
 }
 
 // Return formatted fields by value so a row can use several at once.
-struct text { char str[MAX_WIDTH + 1]; };
+struct text { char str[SUMMARY_WIDTH + 1]; };
 
 static struct text __attribute__((format(printf, 1, 2)))
 format(const char *fmt, ...) {
@@ -134,10 +134,11 @@ static struct text rate_text(double n) {
 }
 
 static void graph(struct screen *out, const struct graph *g, const char *name,
-    int columns, int step, int height, const char *color) {
+    int bars, int step, int padding, int height, const char *color) {
 	static const char *const levels[] = {" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
-	int bars = columns / step;
-	int first = g->count > bars ? g->count - bars : 0;
+	int visible = g->count < bars ? g->count : bars;
+	// Leave missing intervals blank on the left if only one counter reset.
+	int label = GRAPH_LABEL + step * (bars - visible);
 	double peak = 0;
 	// The scale includes older samples hidden by a narrow terminal.
 	for (int i = 0; i < g->count; i++)
@@ -148,7 +149,7 @@ static void graph(struct screen *out, const struct graph *g, const char *name,
 	for (int r = 0; r < height; r++) {
 		char chart[sizeof(out->lines[0])] = "", *p = chart;
 		bool dim = false;
-		for (int i = first; i < g->count; i++) {
+		for (int i = g->count - visible; i < g->count; i++) {
 			// Reserve the lowest block for zero so every sample shares a baseline.
 			int units = g->points[i] == 0 ? 1 :
 			    clamp((int)ceil(g->points[i] / peak * 8 * height), 2, 8 * height);
@@ -164,8 +165,7 @@ static void graph(struct screen *out, const struct graph *g, const char *name,
 		if (dim)
 			strcpy(p, "\033[22m");
 		bool middle = r == height / 2;
-		int padding = columns - step * (g->count - first);
-		row(out, "%s%-*s%s%*s%*s%*s%s", color, GRAPH_LABEL, middle ? name : "",
+		row(out, "%s%-*s%s%*s%*s%*s%s", color, label, middle ? name : "",
 		    chart, padding, "", RATE_WIDTH, middle ? current.str : "",
 		    RATE_WIDTH, middle ? high.str : "", *color ? "\033[0m" : "");
 	}
@@ -173,20 +173,22 @@ static void graph(struct screen *out, const struct graph *g, const char *name,
 
 static void io_rows(struct screen *out, const struct view *v, const struct snapshot *s,
     int width, int available) {
-	// Keep both timelines aligned. Widen bars only if all samples still fit.
+	// Double bars only with room for at least 30 samples and both histories.
 	int count = s->reads.count > s->writes.count ? s->reads.count : s->writes.count;
 	int title_width = width - 2 * RATE_WIDTH;
 	int columns = title_width - GRAPH_LABEL;
 	int step = columns >= 60 && columns >= 2 * count ? 2 : 1;
+	int bars = clamp(count, 0, columns / step);
+	int padding = columns - step * bars;
 	struct text title = format("L2ARC I/O   %ds intervals", v->delay);
 	if ((int)strlen(title.str) > title_width)
 		title = format("L2ARC  %ds", v->delay);
 	row(out, "%-*s%*s%*s", title_width, title.str, RATE_WIDTH, "Current", RATE_WIDTH, "Peak");
 	int height = clamp((available - 1) / 2, 1, 3);
-	graph(out, &s->reads, "Read", columns, step, height, v->color ? "\033[36m" : "");
+	graph(out, &s->reads, "Read", bars, step, padding, height, v->color ? "\033[36m" : "");
 	if (height > 1 && available >= 2 * height + 2)
 		row(out, "%s", "");
-	graph(out, &s->writes, "Write", columns, step, height, v->color ? "\033[33m" : "");
+	graph(out, &s->writes, "Write", bars, step, padding, height, v->color ? "\033[33m" : "");
 }
 
 static int smart_rows(struct screen *out, const char *p, int width) {
@@ -210,14 +212,15 @@ static int smart_rows(struct screen *out, const char *p, int width) {
 
 void render(struct screen *out, const struct view *v, const struct snapshot *s) {
 	out->count = 0;
-	int w = v->width > MAX_WIDTH ? MAX_WIDTH : v->width;
+	int w = v->width > SUMMARY_WIDTH ? SUMMARY_WIDTH : v->width;
 	if (w < 40) {
 		row(out, "Widen terminal or use -1");
 		return;
 	}
+	int width = v->once || v->rebuild ? w : clamp(v->width, w, MAX_WIDTH);
 	char rule[MAX_WIDTH + 1], clock[16];
-	memset(rule, '-', w);
-	rule[w] = '\0';
+	memset(rule, '-', width);
+	rule[width] = '\0';
 	strftime(clock, sizeof(clock), "%H:%M:%S", localtime(&s->at));
 	row(out, "zatop  %s%*s", clock, w - 15, v->paused ? "PAUSED" : v->system);
 	bool truncated = (int)strlen(s->pools) > w;
@@ -240,7 +243,7 @@ void render(struct screen *out, const struct view *v, const struct snapshot *s) 
 			row(out, "%s", pair(w, "Write", size_text(c[L2_WRITE])).str);
 		} else {
 			int smart = smart_rows(NULL, s->smart, w);
-			io_rows(out, v, s, w, v->height - out->count - smart - 2);
+			io_rows(out, v, s, width, v->height - out->count - smart - 2);
 		}
 		smart_rows(out, s->smart, w);
 	}

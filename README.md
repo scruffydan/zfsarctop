@@ -146,8 +146,10 @@ Use `-1 -r` to see rebuild counters instead.
   Any traffic rises above it. Unsampled intervals stay blank. At 95 columns
   or wider, bars span two columns while both histories fit. They narrow to
   one column before older samples scroll off. Each graph uses up to three rows.
+  The newest samples stay aligned even if one counter resets.
 - **Current** is the rate since the previous sample. Each graph scales to
   its own **Peak** over up to 120 intervals (four minutes by default).
+  The summary stays within 104 columns. The graphs can use up to 275 columns.
   A 104-column terminal shows up to 69 intervals. At 155 columns all 120 fit.
   Narrow windows hide older bars without changing the peak. A dash means
   no rate is available yet.

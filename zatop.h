@@ -13,7 +13,7 @@ enum field {
 	NFIELDS
 };
 
-enum { HISTORY = 120, GRAPH_LABEL = 7, RATE_WIDTH = 14,
+enum { SUMMARY_WIDTH = 104, HISTORY = 120, GRAPH_LABEL = 7, RATE_WIDTH = 14,
     MAX_WIDTH = GRAPH_LABEL + 2 * HISTORY + 2 * RATE_WIDTH };
 struct counter { uint64_t value; bool known; };
 struct graph { double points[HISTORY]; int count; };
@@ -22,7 +22,7 @@ struct snapshot {
 	struct counter stats[NFIELDS], interval[NFIELDS];
 	struct graph reads, writes;
 	uint64_t capacity;
-	char pools[MAX_WIDTH + 2], smart[256];
+	char pools[SUMMARY_WIDTH + 2], smart[256];
 	time_t at;
 };
 
