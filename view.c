@@ -152,7 +152,7 @@ static void graph(struct screen *out, const struct graph *g, const char *name,
 		for (int i = first; i < g->count; i++) {
 			int units = peak ? (int)ceil(g->points[i] / peak * 8 * height) : 0;
 			int level = clamp(units - 8 * (height - r - 1), 0, 8);
-			strcat(chart, r == height - 1 && g->points[i] == 0 ? "." : levels[level]);
+			strcat(chart, r == height - 1 && g->points[i] == 0 ? "_" : levels[level]);
 		}
 		bool middle = r == height / 2;
 		int padding = bars - (g->count - first);

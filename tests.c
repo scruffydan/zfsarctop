@@ -213,9 +213,9 @@ test_graphs(void)
 	};
 	struct screen out;
 	render(&out, &v, &s);
-	const char *line = find(&out, ".▁█▄▁");
+	const char *line = find(&out, "_▁█▄▁");
 	CHECK(line && strstr(line, "1.00 KiB/s") && strstr(line, "<1 B/s"));
-	line = find(&out, "█..█.");
+	line = find(&out, "█__█_");
 	CHECK(line && strstr(line, "0 B/s"));
 	s.reads = (struct graph){{8192}, HISTORY};
 	s.writes = (struct graph){{1, 2}, 2};
@@ -234,19 +234,22 @@ test_graphs(void)
 		mid++;
 	CHECK(mid > 0 && mid + 5 < out.count);
 	CHECK(strstr(out.lines[mid - 1], "   █") && strstr(out.lines[mid], "Read     ▄█"));
-	CHECK(strstr(out.lines[mid + 1], ".▁██") && !*out.lines[mid + 2]);
+	CHECK(strstr(out.lines[mid + 1], "_▁██") && !*out.lines[mid + 2]);
 	CHECK(strstr(out.lines[mid + 4], "Write") && strstr(out.lines[mid + 4], "0 B/s"));
-	CHECK(strstr(out.lines[mid + 5], ".. "));
+	CHECK(strstr(out.lines[mid + 5], "__ "));
 
-	s.reads = s.writes = (struct graph){{1}, 1};
+	s.reads = s.writes = (struct graph){{0, 1}, 2};
 	const int sizes[][3] = {{80,18,1}, {80,20,2}, {80,22,3}, {80,24,3}, {40,24,2}};
 	for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
 		v.width = sizes[i][0];
 		v.height = sizes[i][1];
 		render(&out, &v, &s);
-		int bars = 0;
-		for (int j = 0; j < out.count; j++)
+		int bars = 0, baselines = 0;
+		for (int j = 0; j < out.count; j++) {
 			bars += strstr(out.lines[j], "█") != NULL;
+			baselines += strstr(out.lines[j], "_█") != NULL;
+		}
+		CHECK(baselines == 2);
 		CHECK(bars == 2 * sizes[i][2] && out.count <= v.height);
 	}
 

@@ -141,10 +141,9 @@ Use `-1 -r` to see rebuild counters instead.
   allocated bytes and combined cache device capacity across imported pools.
   L2-only header memory excludes headers shared with ARC.
 - The cyan **Read** and yellow **Write** graphs show L2ARC traffic. The
-  newest interval is on the right. A dot on the baseline marks each interval
-  with `0 B/s`. Unsampled intervals stay blank. Each graph
-  uses three rows and shrinks to two or one in shorter terminals. Taller bars
-  indicate higher rates.
+  newest interval is on the right. A thin baseline marks intervals with
+  `0 B/s`. Unsampled intervals stay blank. Each graph uses three rows and
+  shrinks to two or one in shorter terminals. Taller bars indicate higher rates.
 - **Current** is the rate since the previous sample. Each graph scales to
   its own **Peak** over the last 30 intervals (about a minute by default).
   Narrow windows hide older bars without changing the peak. A dash means
