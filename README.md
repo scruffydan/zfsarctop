@@ -12,8 +12,9 @@ L2ARC-only headers use, and how much cache ZFS restored after a reboot.
 
 ## Install on FreeBSD
 
-The C build uses FreeBSD 14.4 system libraries and has been tested on
-FreeBSD 14.4/amd64 with OpenZFS. Check that `uname -m` prints `amd64`.
+The C build uses FreeBSD 14.4 system libraries. We tested it with OpenZFS
+on FreeBSD 14.4 and 15.2 in amd64 virtual machines. Check that `uname -m`
+prints `amd64`.
 You can try it without root access. On older releases, [build from
 source](#build-from-source) to use the libraries on your system.
 
@@ -70,6 +71,7 @@ Run `zatop` in a UTF-8 terminal. The dashboard refreshes every two seconds.
 | --- | --- |
 | **Space** | Pause or resume sampling |
 | **R** | Switch between I/O activity and rebuild statistics |
+| **Ctrl-Z** | Suspend under a job-control shell. Use `fg` to resume. |
 | **Q** | Quit and restore the terminal |
 
 ```sh

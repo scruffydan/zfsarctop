@@ -36,7 +36,7 @@ struct snapshot {
 struct collector {
 	struct snapshot data;
 	const char *nvme;
-	double previous, next_pool, next_smart;
+	double previous, next_health, next_capacity, next_smart;
 };
 
 struct view {

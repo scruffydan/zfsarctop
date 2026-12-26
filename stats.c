@@ -186,17 +186,30 @@ sample(struct collector *c)
 	memcpy(s->stats, next, sizeof(next));
 	c->previous = now;
 	s->at = time(NULL);
-	if (now >= c->next_pool) {
+	// Each probe keeps its own deadline. If suspended, retry only the
+	// interrupted probe and leave the last completed readings intact.
+	if (now >= c->next_health) {
 		raw = probe("/sbin/zpool", "list", "-H", "-o", "name,health");
+		if (!raw && errno == EINTR)
+			return NULL;
 		pool_health(s, raw);
 		free(raw);
+		c->next_health = now + 10;
+	}
+	now = monotime();
+	if (now >= c->next_capacity) {
 		raw = probe("/sbin/zpool", "iostat", "-pv");
+		if (!raw && errno == EINTR)
+			return NULL;
 		s->capacity = cache_capacity(raw);
 		free(raw);
-		c->next_pool = now + 10;
+		c->next_capacity = now + 10;
 	}
+	now = monotime();
 	if (c->nvme && now >= c->next_smart) {
 		raw = probe("/sbin/nvmecontrol", "logpage", "-p", "2", (char *)c->nvme);
+		if (!raw && errno == EINTR)
+			return NULL;
 		smart_summary(s, c->nvme, raw);
 		free(raw);
 		c->next_smart = now + 60;

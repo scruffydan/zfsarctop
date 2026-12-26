@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include "zatop.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,7 +11,8 @@
 } } while (0)
 
 static char *arc, *table, *smart;
-static int pool_calls, smart_calls;
+static int health_calls, capacity_calls, smart_calls;
+static bool cancel_capacity;
 
 static double now = 100;
 
@@ -41,16 +43,25 @@ command(char *const argv[])
 		now += 1.5;
 		text = arc;
 	} else if (!strcmp(argv[5], "iostat")) {
-		pool_calls++;
+		capacity_calls++;
+		if (cancel_capacity) {
+			errno = EINTR;
+			return NULL;
+		}
 		text = table;
-	} else if (!strcmp(argv[5], "list"))
+	} else if (!strcmp(argv[5], "list")) {
+		health_calls++;
 		text = "tank\tONLINE\nother\tDEGRADED\n";
-	else {
+	} else {
 		CHECK(!strcmp(argv[5], "logpage") && !strcmp(argv[8], "nvme0"));
 		smart_calls++;
 		text = smart;
 	}
-	return text ? strdup(text) : NULL;
+	if (!text) {
+		errno = EIO;
+		return NULL;
+	}
+	return strdup(text);
 }
 
 static const char *
@@ -87,18 +98,28 @@ test_sample(void)
 	CHECK(!strcmp(s->pools, "tank ONLINE   other DEGRADED"));
 	CHECK(!strcmp(s->smart, "nvme0  31.9 C   Wear 2%   Spare 100%   Media errors 0"));
 	CHECK(!sample(&c));
-	CHECK(pool_calls == 1 && smart_calls == 1);
+	CHECK(capacity_calls == 1 && smart_calls == 1);
 	CHECK(s->reads.count == 1 && s->reads.points[0] == 0);
+
+	// Suspend between the two zpool commands, then resume immediately.
+	now += 10;
+	cancel_capacity = true;
+	CHECK(!sample(&c) && s->capacity == (128ULL << 30));
+	CHECK(health_calls == 2 && capacity_calls == 2 && smart_calls == 1);
+	cancel_capacity = false;
+	c.previous = 0;
+	CHECK(!sample(&c));
+	CHECK(health_calls == 2 && capacity_calls == 3 && smart_calls == 1);
 
 	char *saved = table;
 	table = "cache\n  a 3 4\nlogs\n  b 5 6\nother\ncache\n  c 7 8\n";
-	c.next_pool = 0;
+	c.next_capacity = 0;
 	CHECK(!sample(&c) && s->capacity == 22);
 	table = "cache\n  a 3 4\n  b - 6\n";
-	c.next_pool = 0;
+	c.next_capacity = 0;
 	CHECK(!sample(&c) && !s->capacity);
 	table = "cache\n  a 18446744073709551615 1\n";
-	c.next_pool = 0;
+	c.next_capacity = 0;
 	CHECK(!sample(&c) && !s->capacity);
 	table = saved;
 

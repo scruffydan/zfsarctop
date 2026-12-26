@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include "zatop.h"
 
+#include <sys/types.h>
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/utsname.h>
+#ifdef __FreeBSD__
+#include <sys/sysctl.h>
+#include <sys/user.h>
+#endif
 #include <errno.h>
 #include <poll.h>
 #include <signal.h>
@@ -30,6 +35,37 @@ handle_signal(int sig)
 		suspend_requested = 1;
 	else if (sig != SIGWINCH)
 		quit = sig;
+}
+
+// Respect signals explicitly ignored by nohup or the launching shell.
+static bool
+watch_signal(int sig)
+{
+	struct sigaction old, action = {.sa_handler = handle_signal};
+	sigemptyset(&action.sa_mask);
+	return sigaction(sig, NULL, &old) == 0 &&
+	    (old.sa_handler == SIG_IGN || sigaction(sig, &action, NULL) == 0);
+}
+
+static bool
+suspend_monitor(void)
+{
+#ifdef __FreeBSD__
+	// FreeBSD can honor a self-sent SIGTSTP even in a new session with
+	// no job-control parent. Only stop if a shell can resume the group.
+	int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+	struct kinfo_proc proc;
+	size_t len = sizeof(proc);
+	if (sysctl(mib, 4, &proc, &len, NULL, 0) == -1 ||
+	    len != sizeof(proc) || proc.ki_jobc == 0)
+		return true;
+#endif
+	struct sigaction old, action = {.sa_handler = SIG_DFL};
+	sigemptyset(&action.sa_mask);
+	if (sigaction(SIGTSTP, &action, &old) == -1)
+		return false;
+	int result = raise(SIGTSTP);
+	return sigaction(SIGTSTP, &old, NULL) == 0 && result == 0;
 }
 
 bool
@@ -112,13 +148,11 @@ monitor(struct collector *c, struct view *v)
 	// slow probes and terminal writes. Block all handled signals between
 	// checking the flags and waiting, even when paused indefinitely.
 	const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGWINCH, SIGTSTP, SIGPIPE};
-	struct sigaction action = {.sa_handler = handle_signal};
 	sigset_t blocked, original, waiting, active;
-	sigemptyset(&action.sa_mask);
 	sigemptyset(&blocked);
 	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
 		sigaddset(&blocked, signals[i]);
-		if (sigaction(signals[i], &action, NULL) == -1)
+		if (!watch_signal(signals[i]))
 			return "cannot install signal handler";
 	}
 	if (sigprocmask(SIG_BLOCK, &blocked, &original) == -1)
@@ -144,10 +178,10 @@ monitor(struct collector *c, struct view *v)
 			leave(&saved, &blocked);
 			if (quit)
 				goto done;
-			int stopped = raise(SIGSTOP);
+			bool resumed = suspend_monitor();
 			if (quit)
 				goto done;
-			if (stopped || !enter(&saved, &blocked)) {
+			if (!resumed || !enter(&saved, &blocked)) {
 				error = quit ? NULL : "cannot resume terminal";
 				goto done;
 			}
@@ -160,7 +194,6 @@ monitor(struct collector *c, struct view *v)
 			error = sample(c);
 			if (interrupted()) {
 				error = NULL;
-				c->next_pool = c->next_smart = 0;
 				continue;
 			}
 			if (error)
@@ -295,13 +328,8 @@ main(int argc, char **argv)
 	if (v.once) {
 		// Reap the isolated probe group before propagating a report interrupt.
 		const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT};
-		struct sigaction action = {.sa_handler = handle_signal};
-		sigemptyset(&action.sa_mask);
 		for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
-			// Respect nohup and signals ignored by the launching shell.
-			struct sigaction old;
-			if (sigaction(signals[i], NULL, &old) == -1 ||
-			    (old.sa_handler != SIG_IGN && sigaction(signals[i], &action, NULL) == -1)) {
+			if (!watch_signal(signals[i])) {
 				perror("zatop: sigaction");
 				return 1;
 			}

@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd December 25, 2026
+.Dd December 26, 2026
 .Dt ZATOP 1
 .Os
 .Sh NAME
@@ -51,6 +51,11 @@ The next sample starts a fresh rate history.
 .It Ic R
 Switch between I/O activity and rebuild statistics.
 This only changes the display.
+.It Ic Ctrl-Z
+Suspend when running under a shell with job control.
+Use
+.Ic fg
+to resume with a fresh rate history.
 .It Ic Q
 Quit.
 .El
