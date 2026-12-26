@@ -9,7 +9,7 @@ MAN1DIR = $(DESTDIR)$(PREFIX)/share/man/man1
 COMMON = stats.c view.c
 SOURCES = main.c command.c $(COMMON)
 
-.PHONY: all test install uninstall clean
+.PHONY: all test test-tty install uninstall clean
 
 all: zatop
 
@@ -26,6 +26,12 @@ test: zatop.test command.test
 	./zatop.test
 	./command.test
 
+tty.test: tty_test.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) $(LDFLAGS) -o $@ tty_test.c -lutil
+
+test-tty: zatop tty.test
+	./tty.test
+
 install: zatop
 	install -d "$(BINDIR)" "$(MAN1DIR)"
 	install -m 0555 zatop "$(BINDIR)/zatop"
@@ -35,4 +41,4 @@ uninstall:
 	rm -f "$(BINDIR)/zatop" "$(MAN1DIR)/zatop.1"
 
 clean:
-	rm -f zatop zatop.test command.test
+	rm -f zatop zatop.test command.test tty.test
