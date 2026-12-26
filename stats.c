@@ -131,8 +131,8 @@ static void smart_summary(struct collector *c, char *text) {
 		    spare ? spare : "-", spare ? "%" : "", errors ? errors : "-");
 }
 
-static void rate(struct graph *g, struct counter old, struct counter next, double seconds) {
-	if (!old.known || !next.known || seconds <= 0 || next.value < old.value) {
+static void rate(struct graph *g, struct counter delta, double seconds) {
+	if (!delta.known) {
 		g->count = 0;
 		return;
 	}
@@ -140,7 +140,7 @@ static void rate(struct graph *g, struct counter old, struct counter next, doubl
 		g->count--;
 		memmove(g->points, g->points + 1, g->count * sizeof(double));
 	}
-	g->points[g->count++] = (next.value - old.value) / seconds;
+	g->points[g->count++] = delta.value / seconds;
 }
 
 // Limit each probe independently, without shell expansion.
@@ -166,9 +166,14 @@ const char *sample(struct collector *c) {
 
 	double now = monotime();
 	double elapsed = c->previous ? now - c->previous : 0;
-	rate(&s->reads, s->stats[L2_READ], next[L2_READ], elapsed);
-	rate(&s->writes, s->stats[L2_WRITE], next[L2_WRITE], elapsed);
-	memcpy(s->stats, next, sizeof(next));
+	for (int i = 0; i < NFIELDS; i++) {
+		struct counter old = s->stats[i];
+		bool valid = elapsed > 0 && old.known && next[i].known && next[i].value >= old.value;
+		s->interval[i] = (struct counter){valid ? next[i].value - old.value : 0, valid};
+		s->stats[i] = next[i];
+	}
+	rate(&s->reads, s->interval[L2_READ], elapsed);
+	rate(&s->writes, s->interval[L2_WRITE], elapsed);
 	c->previous = now;
 	s->at = time(NULL);
 

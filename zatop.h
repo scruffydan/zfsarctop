@@ -18,7 +18,7 @@ struct counter { uint64_t value; bool known; };
 struct graph { double points[HISTORY]; int count; };
 
 struct snapshot {
-	struct counter stats[NFIELDS];
+	struct counter stats[NFIELDS], interval[NFIELDS];
 	struct graph reads, writes;
 	uint64_t capacity;
 	char pools[MAX_WIDTH + 2], smart[256];

@@ -10,6 +10,8 @@ L2ARC-only headers use, and how much cache ZFS restored after a reboot.
 
 ![Sample zatop dashboard with ARC and L2ARC usage, hit rates, and color graphs of read and write throughput](docs/zatop.png)
 
+The C dashboard adds **Now** beside the cumulative hit rates shown above.
+
 ## Install on FreeBSD
 
 The C build uses FreeBSD 14.4 system libraries. We tested it with OpenZFS
@@ -99,9 +101,13 @@ continues without those readings. The program never invokes sudo.
 
 ## Reading the display
 
-- ARC and L2ARC counters cover the whole host. Each hit rate uses that cache's
-  own cumulative hits and misses. A 25% L2ARC hit rate means one in four L2ARC
-  lookups succeeded.
+- **Hit rate** shows the percentage of lookups that succeeded in each cache
+  across the whole host. **Now** covers the latest sampling interval and
+  **Total** uses cumulative hits and misses. For example, a 25% L2ARC hit rate
+  means one in four L2ARC lookups succeeded.
+- **Now** shows a dash on the first sample, after resuming, or when there were
+  no lookups or a counter was missing or reset. A single report (`-1`) shows
+  only the cumulative hit rate.
 - The ARC bar compares size with the adaptive RAM target. The L2ARC bar uses
   allocated bytes and combined cache device capacity across imported pools.
   L2-only header memory excludes headers shared with ARC.

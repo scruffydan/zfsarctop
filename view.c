@@ -72,6 +72,14 @@ static struct text pair(int width, const char *label, struct text value) {
 	return format("%s%*s", label, width - (int)strlen(label), value.str);
 }
 
+static struct text hit_rate(int width, const struct snapshot *s, bool once, enum field h, enum field m) {
+	struct text total = hits(s->stats[h], s->stats[m]);
+	if (once)
+		return pair(width, "Hit rate", total);
+	struct text now = hits(s->interval[h], s->interval[m]);
+	return pair(width, "Hit rate", format("Now %7s  Total %7s", now.str, total.str));
+}
+
 static struct text meter(int width, struct counter used, uint64_t total) {
 	if (!used.known)
 		return format("-");
@@ -96,8 +104,7 @@ static void panels(struct screen *out, const struct view *v, const struct snapsh
 		{pair(w, "Size", size_text(c[SIZE])), pair(w, "Size", size_text(c[L2_ASIZE]))},
 		{pair(w, "Target", size_text(c[TARGET])),
 		    pair(w, "Capacity", s->capacity ? bytes(s->capacity) : format("-"))},
-		{pair(w, "Hit rate", hits(c[HITS], c[MISSES])),
-		    pair(w, "Hit rate", hits(c[L2_HITS], c[L2_MISSES]))},
+		{hit_rate(w, s, v->once, HITS, MISSES), hit_rate(w, s, v->once, L2_HITS, L2_MISSES)},
 		{pair(w, "Hits / misses", format("%s / %s", count(c[HITS]).str, count(c[MISSES]).str)),
 		    pair(w, "Hits / misses", format("%s / %s", count(c[L2_HITS]).str, count(c[L2_MISSES]).str))},
 		{pair(w, "Compression", ratio(c[UNCOMPRESSED], c[COMPRESSED])),

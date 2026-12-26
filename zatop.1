@@ -76,9 +76,13 @@ across all pools.
 Pool status and capacity are sampled at most once every 10 seconds.
 SMART data is sampled at most once per minute.
 .Pp
-Hit rates use cumulative hits divided by hits plus misses for each
-cache separately.
-The ARC and L2ARC rates have different denominators.
+Each cache's hit rate is its hits divided by its hits plus misses.
+Now uses the changes since the previous sample.
+It shows a dash on the first sample, after resuming, when there were
+no lookups, or when a counter was missing or reset.
+Total uses cumulative counts and is the only hit rate shown for each
+cache in a single report.
+.Pp
 L2-only headers count memory for entries tracked solely by L2ARC.
 This excludes shared ARC headers.
 .Pp

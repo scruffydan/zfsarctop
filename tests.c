@@ -160,6 +160,50 @@ test_rates(void)
 }
 
 static void
+test_hit_rates(void)
+{
+	struct collector c = {0};
+	struct snapshot *s = &c.data;
+	struct view v = {.width = 76, .height = 18, .delay = 2};
+	struct screen out;
+	CHECK(!sample(&c));
+	render(&out, &v, s);
+	CHECK(find(&out, "Now       -  Total  98.50%") && find(&out, "Now       -  Total  25.00%"));
+
+	// Different activity in each cache, with unchanged cumulative readings.
+	s->stats[HITS].value -= 3;
+	s->stats[MISSES].value--;
+	s->stats[L2_HITS].value--;
+	s->stats[L2_MISSES].value -= 4;
+	CHECK(!sample(&c));
+	render(&out, &v, s);
+	CHECK(find(&out, "Now  75.00%  Total  98.50%") && find(&out, "Now  20.00%  Total  25.00%"));
+	CHECK(!sample(&c));
+	render(&out, &v, s);
+	CHECK(find(&out, "Now       -  Total  98.50%") && find(&out, "Now       -  Total  25.00%"));
+
+	// A reset or missing counter invalidates the pair even if the other grew.
+	s->stats[HITS].value++;
+	s->stats[MISSES].value--;
+	s->stats[L2_HITS].value--;
+	s->stats[L2_MISSES].known = false;
+	CHECK(!sample(&c));
+	render(&out, &v, s);
+	CHECK(find(&out, "Now       -  Total  98.50%") && find(&out, "Now       -  Total  25.00%"));
+
+	s->stats[HITS].value--;
+	s->stats[L2_MISSES].value--;
+	CHECK(!sample(&c));
+	render(&out, &v, s);
+	CHECK(find(&out, "Now 100.00%") && find(&out, "Now   0.00%"));
+	c.previous = 0;
+	s->stats[HITS].value--;
+	CHECK(!sample(&c));
+	render(&out, &v, s);
+	CHECK(find(&out, "Now       -  Total  98.50%"));
+}
+
+static void
 test_graphs(void)
 {
 	struct view v = {.delay = 2, .width = 80, .height = 18};
@@ -244,12 +288,14 @@ test_display(void)
 	v.once = true;
 	render(&out, &v, s);
 	CHECK(!find(&out, "\033") && !find(&out, "/s") && find(&out, "4.00 KiB"));
+	CHECK(!find(&out, "Now") && find(&out, "98.50%") && find(&out, "25.00%"));
 	v.once = false;
 	for (v.width = 40; v.width <= MAX_WIDTH + 1; v.width++) {
 		for (int rebuild = 0; rebuild <= 1; rebuild++) {
 			v.rebuild = rebuild;
 			render(&out, &v, s);
 			CHECK(find(&out, "L2-only headers"));
+			CHECK(find(&out, "Now") && find(&out, "Total  25.00%"));
 			CHECK(rebuild ? find(&out, "40.00 GiB") : find(&out, "31.9 C"));
 			for (int i = 0; i < out.count; i++)
 				CHECK(columns(out.lines[i]) <= v.width);
@@ -267,7 +313,7 @@ test_display(void)
 	s->stats[L2_HEADERS].known = false;
 	render(&out, &v, s);
 	const char *rate = find(&out, "Hit rate"), *headers = find(&out, "L2-only headers");
-	CHECK(rate && strchr(rate, '-') && headers && headers[strlen(headers) - 1] == '-');
+	CHECK(rate && strstr(rate, "Total       -") && headers && headers[strlen(headers) - 1] == '-');
 	s->stats[MISSES].value = 20;
 	s->stats[L2_ASIZE] = (struct counter){0};
 	render(&out, &v, s);
@@ -288,6 +334,7 @@ main(void)
 	smart = fixture("testdata/smart");
 	test_sample();
 	test_rates();
+	test_hit_rates();
 	test_graphs();
 	test_display();
 	free(arc);
