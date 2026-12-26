@@ -116,64 +116,54 @@ impl View {
     fn panels(&self, s: &Snapshot, width: usize, rows: &mut Vec<String>) {
         let wide = width >= 76;
         let w = if wide { (width - 4) / 2 } else { width };
-        let get = |k: &str| s.stats.get(k).copied();
-        let field = |label, value: String| pair(w, label, &value);
-        let totals = |h, m| {
-            field(
-                "Hits / misses",
-                format!("{} / {}", count(get(h)), count(get(m))),
-            )
-        };
-        let panels = [
-            ("ARC / RAM".into(), "L2ARC / SSD".into()),
-            (
-                meter(w, get("size"), get("c")),
-                meter(w, get("l2_asize"), s.capacity),
-            ),
-            (
-                field("Size", size(get("size"))),
-                field("Size", size(get("l2_asize"))),
-            ),
-            (
-                field("Target", size(get("c"))),
-                field("Capacity", size(s.capacity)),
-            ),
-            (
-                field("Hit rate", hits(get("hits"), get("misses"))),
-                field("Hit rate", hits(get("l2_hits"), get("l2_misses"))),
-            ),
-            (totals("hits", "misses"), totals("l2_hits", "l2_misses")),
-            (
-                field(
-                    "Compression",
-                    ratio(get("uncompressed_size"), get("compressed_size")),
-                ),
-                field("Compression", ratio(get("l2_size"), get("l2_asize"))),
-            ),
-            (
-                field("Logical size", size(get("uncompressed_size"))),
-                field("Logical size", size(get("l2_size"))),
-            ),
-            (
-                field(
-                    "Demand data hits",
-                    hits(get("demand_data_hits"), get("demand_data_misses")),
-                ),
-                field("L2-only headers", size(get("l2_hdr_size"))),
-            ),
-        ];
+        let get = |k: &str| s.stats.get(k);
         let mut lower = Vec::new();
-        for (i, (a, b)) in panels.into_iter().enumerate() {
-            let highlight = self.color && matches!(i, 0 | 1 | 4);
-            let left = paint(highlight, "1;32", if wide { format!("{a:<w$}") } else { a });
-            let right = paint(highlight, "1;36", b);
+        let mut row = |left: String, right: String, highlight: bool| {
+            let color = self.color && highlight;
+            let right = paint(color, "1;36", right);
             if wide {
+                let left = paint(color, "1;32", format!("{left:<w$}"));
                 rows.push(format!("{left}    {right}"));
-            } else if self.height >= 31 || i < 5 || i == 8 {
-                rows.push(left);
+            } else {
+                rows.push(paint(color, "1;32", left));
                 lower.push(right);
             }
+        };
+        let ram = get("size");
+        let ssd = get("l2_asize");
+        let target = get("c");
+        row("ARC / RAM".into(), "L2ARC / SSD".into(), true);
+        row(meter(w, ram, target), meter(w, ssd, s.capacity), true);
+        let field = |label, value: String| pair(w, label, &value);
+        row(field("Size", size(ram)), field("Size", size(ssd)), false);
+        let limit = field("Capacity", size(s.capacity));
+        row(field("Target", size(target)), limit, false);
+
+        let arc = (get("hits"), get("misses"));
+        let l2 = (get("l2_hits"), get("l2_misses"));
+        let hit_rate = |(h, m)| field("Hit rate", hits(h, m));
+        row(hit_rate(arc), hit_rate(l2), true);
+        if wide || self.height >= 31 {
+            let totals = |(h, m)| field("Hits / misses", format!("{} / {}", count(h), count(m)));
+            let compression = |n, d| field("Compression", ratio(n, d));
+            let logical = |n| field("Logical size", size(n));
+            let a = get("uncompressed_size");
+            let b = get("l2_size");
+            row(totals(arc), totals(l2), false);
+            row(
+                compression(a, get("compressed_size")),
+                compression(b, ssd),
+                false,
+            );
+            row(logical(a), logical(b), false);
         }
+        let demand = hits(get("demand_data_hits"), get("demand_data_misses"));
+        let headers = size(get("l2_hdr_size"));
+        row(
+            field("Demand data hits", demand),
+            field("L2-only headers", headers),
+            false,
+        );
         rows.extend(lower);
     }
 
@@ -196,15 +186,17 @@ impl View {
                 rows.push(String::new());
             }
             // Scale over the full history, even when only the newest bars fit.
-            let peak = points.iter().copied().reduce(f64::max);
-            let current = points.last().copied().map_or_else(|| "-".into(), speed);
-            let high = peak.map_or_else(|| "-".into(), speed);
+            let peak = points.iter().copied().fold(0.0, f64::max);
+            let (current, high) = match points.last() {
+                Some(&last) => (speed(last), speed(peak)),
+                None => ("-".into(), "-".into()),
+            };
             let visible = &points[points.len().saturating_sub(bars)..];
             for r in (0..height).rev() {
                 let mut chart = String::new();
                 for &n in visible {
                     let units = if n > 0.0 {
-                        (n / peak.unwrap() * (8 * height) as f64).ceil() as usize
+                        (n / peak * (8 * height) as f64).ceil() as usize
                     } else {
                         0
                     };
@@ -240,24 +232,25 @@ impl View {
         ];
         self.panels(s, w, &mut rows);
         rows.push(rule.clone());
-        let get = |key: &str| s.stats.get(key).copied();
+        let field = |label, value: String| pair(w, label, &value);
+        let bytes = |key| size(s.stats.get(key));
         if self.rebuild {
             rows.push("Persistent L2ARC / rebuild counters".into());
-            rows.push(pair(w, "Restored", &size(get("l2_rebuild_asize"))));
+            rows.push(field("Restored", bytes("l2_rebuild_asize")));
             for (label, key) in [
                 ("Buffers", "l2_rebuild_bufs"),
                 ("Low memory aborts", "l2_rebuild_lowmem"),
                 ("I/O errors", "l2_rebuild_io_errors"),
                 ("Log checksum errors", "l2_rebuild_cksum_lb_errors"),
             ] {
-                rows.push(pair(w, label, &count(get(key))));
+                rows.push(field(label, count(s.stats.get(key))));
             }
         } else {
             let smart = wrap(&s.smart, w);
             if self.once {
                 rows.push("L2ARC I/O totals".into());
-                rows.push(pair(w, "Read", &size(get("l2_read_bytes"))));
-                rows.push(pair(w, "Write", &size(get("l2_write_bytes"))));
+                rows.push(field("Read", bytes("l2_read_bytes")));
+                rows.push(field("Write", bytes("l2_write_bytes")));
             } else {
                 let available = self.height.saturating_sub(rows.len() + smart.len() + 2);
                 self.graphs(s, w, available, &mut rows);

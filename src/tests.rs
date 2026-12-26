@@ -105,6 +105,10 @@ fn interrupted_probe() {
 #[test]
 fn invalid_or_incomplete_data() {
     assert!(arc("unrecognized").is_err());
+    let duplicate = format!("{ARC}\nkstat.zfs.misc.arcstats.hits: invalid");
+    assert!(arc(&duplicate).is_err());
+    assert!(smart("nvme0", "Temperature: 300 K, 26.85bad C").contains("unavailable"));
+    assert!(smart("nvme0", "Temperature: 270 K, -3.15 C").contains("-3.1 C"));
     for invalid in ["-1", "+1", "18446744073709551616", "4 B"] {
         assert!(arc(&ARC.replace("12884901888", invalid)).is_err());
     }
@@ -229,9 +233,8 @@ fn dashboard_and_reports() {
     }
     v.paused = true;
     assert!(v.render(s).ends_with("Space resume   R I/O   Q quit"));
-    s.stats.insert("hits".into(), 0);
-    s.stats.insert("misses".into(), 0);
-    s.stats.remove("l2_hdr_size");
+    let zeros = "kstat.zfs.misc.arcstats.size: 1\nkstat.zfs.misc.arcstats.hits: 0\nkstat.zfs.misc.arcstats.misses: 0";
+    s.stats = arc(zeros).unwrap();
     let screen = v.render(s);
     assert!(
         screen
@@ -243,7 +246,7 @@ fn dashboard_and_reports() {
             .lines()
             .any(|l| l.contains("L2-only headers") && l.contains('-'))
     );
-    s.stats.insert("misses".into(), 20);
+    s.stats = arc(&zeros.replace("misses: 0", "misses: 20")).unwrap();
     assert!(v.render(s).contains(" 0.00%"));
 }
 

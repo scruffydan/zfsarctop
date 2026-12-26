@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: BSD-2-Clause
-use std::collections::BTreeMap;
 use std::io::{self, ErrorKind};
 use std::time::{Duration, Instant};
 
 pub const HISTORY: usize = 30;
-pub type Counters = BTreeMap<String, u64>;
+
+#[derive(Default)]
+pub struct Counters(Vec<(String, Option<u64>)>);
+
+impl Counters {
+    pub fn get(&self, key: &str) -> Option<u64> {
+        // The last occurrence wins, even if it was malformed.
+        self.0.iter().rev().find(|(k, _)| k == key)?.1
+    }
+}
 
 #[derive(Default)]
 pub struct Snapshot {
@@ -27,35 +35,26 @@ pub struct Collector {
 }
 
 fn number(text: &str) -> Option<u64> {
-    if !text.starts_with(|c: char| c.is_ascii_digit()) {
+    // Rust's unsigned parser also accepts a leading plus.
+    if text.starts_with('+') {
         return None;
     }
     text.parse().ok()
 }
 
 fn arc(text: &str) -> Result<Counters, &'static str> {
-    let mut stats = Counters::new();
+    let mut stats = Counters::default();
     for line in text.lines() {
         if let Some((key, value)) = line
             .strip_prefix("kstat.zfs.misc.arcstats.")
             .and_then(|s| s.split_once(':'))
         {
-            if let Some(value) = number(value.trim()) {
-                stats.insert(key.into(), value);
-            } else {
-                stats.remove(key);
-            }
+            stats.0.push((key.into(), number(value.trim())));
         }
     }
-    for (key, error) in [
-        ("size", "missing ARC counter size"),
-        ("hits", "missing ARC counter hits"),
-        ("misses", "missing ARC counter misses"),
-    ] {
-        if !stats.contains_key(key) {
-            return Err(error);
-        }
-    }
+    stats.get("size").ok_or("missing ARC counter size")?;
+    stats.get("hits").ok_or("missing ARC counter hits")?;
+    stats.get("misses").ok_or("missing ARC counter misses")?;
     Ok(stats)
 }
 
@@ -93,6 +92,19 @@ fn health(text: &str) -> String {
     }
 }
 
+// Use the system decimal parser for the one floating-point input.
+fn celsius(token: &str) -> Option<f64> {
+    // Exclude the extra hexadecimal and NaN payload syntax accepted by strtod.
+    if token.is_empty() || token.contains(['x', 'X', '(']) {
+        return None;
+    }
+    let text = std::ffi::CString::new(token).ok()?;
+    let mut end = std::ptr::null_mut();
+    // strtod returns a pointer into this NUL-terminated string.
+    let value = unsafe { libc::strtod(text.as_ptr(), &mut end) };
+    (end == text.as_ptr().wrapping_add(token.len()).cast_mut()).then_some(value)
+}
+
 fn smart(controller: &str, text: &str) -> String {
     // Indented keys in Critical Warning State are flags, not measurements.
     let value = |name: &str| {
@@ -104,7 +116,8 @@ fn smart(controller: &str, text: &str) -> String {
         .lines()
         .find_map(|line| line.strip_prefix("Temperature:"))
         .and_then(|s| s.split_once(" K, "))
-        .and_then(|(_, c)| c.split_whitespace().next()?.parse::<f64>().ok());
+        .and_then(|(_, c)| c.split_whitespace().next())
+        .and_then(celsius);
     let wear = value("Percentage used:");
     let errors = value("Media errors:");
     if temp.is_none() && wear.is_none() && errors.is_none() {
@@ -121,11 +134,8 @@ fn smart(controller: &str, text: &str) -> String {
 }
 
 fn rate(points: &mut Vec<f64>, old: Option<u64>, new: Option<u64>, seconds: f64) {
-    let Some(delta) = new
-        .zip(old)
-        .and_then(|(n, o)| n.checked_sub(o))
-        .filter(|_| seconds > 0.0)
-    else {
+    let delta = new.zip(old).and_then(|(n, o)| n.checked_sub(o));
+    let Some(delta) = delta.filter(|_| seconds > 0.0) else {
         points.clear();
         return;
     };
@@ -150,14 +160,14 @@ impl Collector {
         nvme: Option<&str>,
         mut probe: impl FnMut(&[&str]) -> io::Result<String>,
     ) -> Result<(), &'static str> {
-        let raw =
-            probe(&["/sbin/sysctl", "kstat.zfs.misc.arcstats"]).map_err(|e| match e.kind() {
-                ErrorKind::Interrupted => "reading ARC counters interrupted",
-                ErrorKind::TimedOut => "reading ARC counters timed out",
-                ErrorKind::NotFound => "cannot find /usr/bin/timeout or /sbin/sysctl",
-                ErrorKind::PermissionDenied => "cannot execute /usr/bin/timeout or /sbin/sysctl",
-                _ => "cannot read ARC counters (is ZFS loaded?)",
-            })?;
+        let raw = probe(&["/sbin/sysctl", "kstat.zfs.misc.arcstats"]);
+        let raw = raw.map_err(|e| match e.kind() {
+            ErrorKind::Interrupted => "reading ARC counters interrupted",
+            ErrorKind::TimedOut => "reading ARC counters timed out",
+            ErrorKind::NotFound => "cannot find /usr/bin/timeout or /sbin/sysctl",
+            ErrorKind::PermissionDenied => "cannot execute /usr/bin/timeout or /sbin/sysctl",
+            _ => "cannot read ARC counters (is ZFS loaded?)",
+        })?;
         let next = arc(&raw)?;
         let now = Instant::now();
         let seconds = self
@@ -169,12 +179,7 @@ impl Collector {
             (&mut s.reads, "l2_read_bytes"),
             (&mut s.writes, "l2_write_bytes"),
         ] {
-            rate(
-                points,
-                s.stats.get(key).copied(),
-                next.get(key).copied(),
-                seconds,
-            );
+            rate(points, s.stats.get(key), next.get(key), seconds);
         }
         s.stats = next;
         s.clock = local_time();
@@ -192,28 +197,19 @@ impl Collector {
             *due = Some(now + Duration::from_secs(interval));
             Some(result.unwrap_or_default())
         };
-        if let Some(text) = refresh(
-            &mut self.health_due,
-            10,
-            &["/sbin/zpool", "list", "-H", "-o", "name,health"],
-        ) {
+        let list = &["/sbin/zpool", "list", "-H", "-o", "name,health"];
+        if let Some(text) = refresh(&mut self.health_due, 10, list) {
             s.pools = health(&text);
         }
-        if let Some(text) = refresh(
-            &mut self.capacity_due,
-            10,
-            &["/sbin/zpool", "iostat", "-pv"],
-        ) {
+        let iostat = &["/sbin/zpool", "iostat", "-pv"];
+        if let Some(text) = refresh(&mut self.capacity_due, 10, iostat) {
             s.capacity = capacity(&text);
         }
-        if let Some(device) = nvme
-            && let Some(text) = refresh(
-                &mut self.smart_due,
-                60,
-                &["/sbin/nvmecontrol", "logpage", "-p", "2", device],
-            )
-        {
-            s.smart = smart(device, &text);
+        if let Some(device) = nvme {
+            let log = &["/sbin/nvmecontrol", "logpage", "-p", "2", device];
+            if let Some(text) = refresh(&mut self.smart_due, 60, log) {
+                s.smart = smart(device, &text);
+            }
         }
         Ok(())
     }

@@ -36,16 +36,14 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<(View, Optio
             }
             break;
         }
-        if arg == "--help" {
-            return Ok(None);
+        // Accept grouped short flags and the original Go -flag=value forms.
+        let arg = arg.strip_prefix('-').ok_or(USAGE)?;
+        let mut flags = arg.strip_prefix('-').unwrap_or(arg).chars();
+        if flags.as_str().is_empty() {
+            return Err(USAGE);
         }
-        let flags = arg
-            .strip_prefix("--")
-            .or_else(|| arg.strip_prefix('-'))
-            .filter(|s| !s.is_empty())
-            .ok_or(USAGE)?;
-        let mut flags = flags.chars();
         while let Some(flag) = flags.next() {
+            let rest = flags.as_str();
             match flag {
                 'h' => return Ok(None),
                 '1' | 'r' => {
@@ -55,7 +53,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<(View, Optio
                         &mut view.rebuild
                     };
                     *target = true;
-                    if let Some(value) = flags.as_str().strip_prefix('=') {
+                    if let Some(value) = rest.strip_prefix('=') {
                         *target = match value {
                             "1" | "t" | "T" | "true" | "True" | "TRUE" => true,
                             "0" | "f" | "F" | "false" | "False" | "FALSE" => false,
@@ -65,24 +63,20 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<(View, Optio
                     }
                 }
                 'd' | 'n' => {
-                    let value = if flags.as_str().is_empty() {
+                    let arg = if rest.is_empty() {
                         args.next().ok_or(USAGE)?
                     } else {
-                        flags.as_str().to_owned()
+                        rest.into()
                     };
-                    let value = value.strip_prefix('=').unwrap_or(&value);
+                    let value = arg.strip_prefix('=').unwrap_or(&arg);
                     if flag == 'd' {
-                        view.delay = value
-                            .trim_start()
-                            .parse()
-                            .ok()
-                            .filter(|v| (1..=60).contains(v))
-                            .ok_or("expected an interval from 1 to 60 seconds")?;
+                        view.delay = match value.trim_start().parse() {
+                            Ok(n @ 1..=60) => n,
+                            _ => return Err("expected an interval from 1 to 60 seconds"),
+                        };
                     } else {
-                        if !value
-                            .strip_prefix("nvme")
-                            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-                        {
+                        let digits = value.strip_prefix("nvme").unwrap_or_default();
+                        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
                             return Err("expected a controller name such as nvme0");
                         }
                         nvme = Some(value.into());
@@ -108,22 +102,18 @@ fn run() -> Result<()> {
         || !io::stdout().is_terminal()
         || env::var_os("TERM").is_some_and(|t| t == "dumb");
     v.color = !v.once && env::var_os("NO_COLOR").is_none_or(|s| s.is_empty());
-    let mut collector = Collector::default();
     probe::setup()?;
     let signals = terminal::Signals::install(v.once)?;
-    if v.once {
-        let report = collector
-            .sample(nvme.as_deref(), probe::run)
-            .and_then(|()| {
-                let report = v.render(&collector.data);
-                terminal::propagate_interrupt();
-                terminal::write(&report).map_err(|_| "cannot write report")
-            });
-        terminal::propagate_interrupt();
-        report
-    } else {
-        terminal::monitor(&signals, &mut v, &mut collector, nvme.as_deref())
+    let mut c = Collector::default();
+    if !v.once {
+        return terminal::monitor(&signals, &mut v, &mut c, nvme.as_deref());
     }
+    let result = c.sample(nvme.as_deref(), probe::run);
+    let report = result.map(|()| v.render(&c.data));
+    terminal::propagate_interrupt();
+    let result = terminal::write(&report?);
+    terminal::propagate_interrupt();
+    result.map_err(|_| "cannot write report")
 }
 
 fn main() -> ExitCode {

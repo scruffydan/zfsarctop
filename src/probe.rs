@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: BSD-2-Clause
 use crate::terminal::interrupted;
+use libc::{P_PID, PROC_REAP_ACQUIRE, SIG_DFL, SIG_ERR, SIGCHLD};
 use std::io::{self, ErrorKind, Read};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::ptr::null_mut;
 
 pub fn setup() -> crate::Result<()> {
     unsafe {
         // Some launchers ignore SIGCHLD. We need the probe's exit status.
-        if libc::signal(libc::SIGCHLD, libc::SIG_DFL) == libc::SIG_ERR {
+        if libc::signal(SIGCHLD, SIG_DFL) == SIG_ERR {
             return Err("cannot reset SIGCHLD");
         }
         // If we kill timeout and its child together, adopt the child ourselves.
-        if libc::procctl(
-            libc::P_PID,
-            0,
-            libc::PROC_REAP_ACQUIRE,
-            std::ptr::null_mut(),
-        ) < 0
+        if libc::procctl(P_PID, 0, PROC_REAP_ACQUIRE, null_mut()) < 0
             && io::Error::last_os_error().raw_os_error() != Some(libc::EBUSY)
         {
             return Err("cannot acquire child reaper");
@@ -46,7 +43,7 @@ pub fn run(args: &[&str]) -> io::Result<String> {
         command.pre_exec(|| {
             let mut empty = std::mem::zeroed();
             libc::sigemptyset(&mut empty);
-            if libc::sigprocmask(libc::SIG_SETMASK, &empty, std::ptr::null_mut()) < 0 {
+            if libc::sigprocmask(libc::SIG_SETMASK, &empty, null_mut()) < 0 {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
@@ -57,30 +54,29 @@ pub fn run(args: &[&str]) -> io::Result<String> {
     let mut data = Vec::new();
     let mut buf = [0; 8192];
     // read_to_end would silently retry interrupted reads until the timeout.
-    let result = loop {
+    let error = loop {
         if interrupted() {
-            break Err(ErrorKind::Interrupted);
+            break Some(ErrorKind::Interrupted);
         }
         match pipe.read(&mut buf) {
-            Ok(0) => break Ok(()),
+            Ok(0) => break None,
             Ok(n) => data.extend_from_slice(&buf[..n]),
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-            Err(e) => break Err(e.kind()),
+            Err(e) => break Some(e.kind()),
         }
     };
     drop(pipe);
-    if result.is_err() || interrupted() {
-        // The unreaped leader still owns this pid. Reap the whole group before
-        // returning control to the shell, even on a second interrupt.
-        let group = -(child.id() as i32);
+    let group = -(child.id() as i32);
+    if error.is_some() || interrupted() {
+        // The unreaped leader still owns this pid, including on a second interrupt.
         unsafe {
             libc::kill(group, libc::SIGKILL);
         }
         child.wait()?;
-        while unsafe { libc::waitpid(group, std::ptr::null_mut(), 0) } > 0
+        while unsafe { libc::waitpid(group, null_mut(), 0) } > 0
             || io::Error::last_os_error().kind() == ErrorKind::Interrupted
         {}
-        return Err(result.err().unwrap_or(ErrorKind::Interrupted).into());
+        return Err(error.unwrap_or(ErrorKind::Interrupted).into());
     }
     let status = child.wait()?;
     if interrupted() {

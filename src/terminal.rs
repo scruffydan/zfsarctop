@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
 use crate::{Collector, Result, View, probe};
 use libc::{
-    SIGHUP, SIGINT, SIGPIPE, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH, STDIN_FILENO, STDOUT_FILENO,
+    SIGHUP, SIGINT, SIGPIPE, SIGQUIT, SIGTERM, SIGTSTP, SIGWINCH, STDIN_FILENO as INPUT,
+    STDOUT_FILENO as OUTPUT,
 };
 use std::ffi::CStr;
 use std::io;
-use std::mem::{size_of, zeroed};
-use std::ptr::{null, null_mut};
+use std::mem::{size_of_val, zeroed};
+use std::ptr::{from_mut, null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
@@ -43,10 +44,8 @@ pub fn system() -> Result<String> {
             return Err("live sampling requires FreeBSD with OpenZFS");
         }
         let release = CStr::from_ptr(host.release.as_ptr()).to_string_lossy();
-        Ok(format!(
-            "FreeBSD {:.16}",
-            release.split('-').next().unwrap()
-        ))
+        let version = release.split('-').next().unwrap();
+        Ok(format!("FreeBSD {version:.16}"))
     }
 }
 
@@ -117,7 +116,7 @@ impl Signals {
             }
         });
         let mut input = libc::pollfd {
-            fd: STDIN_FILENO,
+            fd: INPUT,
             events: libc::POLLIN,
             revents: 0,
         };
@@ -126,14 +125,8 @@ impl Signals {
             if interrupted() {
                 return Ok(false);
             }
-            let n = unsafe {
-                libc::ppoll(
-                    &mut input,
-                    1,
-                    timeout.as_ref().map_or(null(), |t| t),
-                    &self.waiting,
-                )
-            };
+            let timeout = timeout.as_ref().map_or(null(), std::ptr::from_ref);
+            let n = unsafe { libc::ppoll(&mut input, 1, timeout, &self.waiting) };
             if n < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted {
                 return Err("cannot wait for input");
             }
@@ -143,7 +136,7 @@ impl Signals {
             return Ok(None);
         }
         let mut key = 0u8;
-        let n = unsafe { libc::read(STDIN_FILENO, (&mut key as *mut u8).cast(), 1) };
+        let n = unsafe { libc::read(INPUT, from_mut(&mut key).cast(), 1) };
         Ok(Some(if n == 1 { key } else { b'q' }))
     }
 }
@@ -160,23 +153,13 @@ impl Drop for Signals {
 // when a process outside this group in the same session can resume us.
 fn can_suspend() -> bool {
     unsafe {
-        let mib = [
-            libc::CTL_KERN,
-            libc::KERN_PROC,
-            libc::KERN_PROC_PID,
-            libc::getpid(),
-        ];
+        use libc::{CTL_KERN, KERN_PROC, KERN_PROC_PID};
+        let mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, libc::getpid()];
         let mut info: libc::kinfo_proc = zeroed();
-        let mut length = size_of::<libc::kinfo_proc>();
-        libc::sysctl(
-            mib.as_ptr(),
-            4,
-            (&mut info as *mut libc::kinfo_proc).cast(),
-            &mut length,
-            null(),
-            0,
-        ) == 0
-            && length == size_of::<libc::kinfo_proc>()
+        let mut length = size_of_val(&info);
+        let data = from_mut(&mut info).cast();
+        libc::sysctl(mib.as_ptr(), 4, data, &mut length, null(), 0) == 0
+            && length == size_of_val(&info)
             && info.ki_jobc > 0
     }
 }
@@ -186,13 +169,14 @@ fn suspend() -> Result<()> {
         let mut old = zeroed();
         let mut action: libc::sigaction = zeroed();
         action.sa_sigaction = libc::SIG_DFL;
+        let error = "cannot suspend dashboard";
         if libc::sigaction(SIGTSTP, &action, &mut old) < 0 {
-            return Err("cannot suspend dashboard");
+            return Err(error);
         }
         SUSPEND.store(false, Relaxed);
         let ok = QUIT.load(Relaxed) != 0 || libc::raise(SIGTSTP) == 0;
         if libc::sigaction(SIGTSTP, &old, null_mut()) < 0 || !ok {
-            return Err("cannot suspend dashboard");
+            return Err(error);
         }
     }
     Ok(())
@@ -202,7 +186,7 @@ fn suspend() -> Result<()> {
 pub fn write(text: &str) -> Result<()> {
     let mut bytes = text.as_bytes();
     while !bytes.is_empty() {
-        let n = unsafe { libc::write(STDOUT_FILENO, bytes.as_ptr().cast(), bytes.len()) };
+        let n = unsafe { libc::write(OUTPUT, bytes.as_ptr().cast(), bytes.len()) };
         if n <= 0 {
             return Err("cannot write dashboard");
         }
@@ -220,7 +204,7 @@ impl<'a> Terminal<'a> {
     fn enter(signals: &'a Signals) -> Result<Self> {
         unsafe {
             let mut saved = zeroed();
-            if libc::tcgetattr(STDIN_FILENO, &mut saved) < 0 {
+            if libc::tcgetattr(INPUT, &mut saved) < 0 {
                 return Err("cannot read terminal settings");
             }
             let mut mode = saved;
@@ -228,7 +212,7 @@ impl<'a> Terminal<'a> {
             // A tty signal can flush the key after ppoll reports it ready.
             mode.c_cc[libc::VMIN] = 0;
             mode.c_cc[libc::VTIME] = 0;
-            if libc::tcsetattr(STDIN_FILENO, libc::TCSADRAIN, &mode) < 0 {
+            if libc::tcsetattr(INPUT, libc::TCSADRAIN, &mode) < 0 {
                 return Err("cannot set terminal mode");
             }
             let guard = Self { saved, signals };
@@ -243,14 +227,14 @@ impl Drop for Terminal<'_> {
         self.signals.masked(|| unsafe {
             // Blocking signals alone doesn't prevent Ctrl-C/Z flushing queued output.
             let mut mode = zeroed();
-            if libc::tcgetattr(STDIN_FILENO, &mut mode) == 0 {
+            if libc::tcgetattr(INPUT, &mut mode) == 0 {
                 mode.c_lflag |= libc::NOFLSH;
-                libc::tcsetattr(STDIN_FILENO, libc::TCSANOW, &mode);
+                libc::tcsetattr(INPUT, libc::TCSANOW, &mode);
             }
-            libc::tcdrain(STDOUT_FILENO);
+            libc::tcdrain(OUTPUT);
             let _ = write("\x1b[0m\x1b[?25h\x1b[?1049l");
-            if libc::tcsetattr(STDIN_FILENO, libc::TCSADRAIN, &self.saved) < 0
-                && libc::tcsetattr(STDIN_FILENO, libc::TCSANOW, &self.saved) < 0
+            if libc::tcsetattr(INPUT, libc::TCSADRAIN, &self.saved) < 0
+                && libc::tcsetattr(INPUT, libc::TCSANOW, &self.saved) < 0
             {
                 eprintln!("zatop: could not restore terminal settings, run stty sane");
             }
@@ -261,7 +245,7 @@ impl Drop for Terminal<'_> {
 fn resize(v: &mut View) {
     unsafe {
         let mut size: libc::winsize = zeroed();
-        if libc::ioctl(STDIN_FILENO, libc::TIOCGWINSZ, &mut size) == 0
+        if libc::ioctl(INPUT, libc::TIOCGWINSZ, &mut size) == 0
             && size.ws_col > 0
             && size.ws_row > 0
         {
@@ -292,11 +276,10 @@ pub fn monitor(
             continue;
         }
         if screen.is_none() {
-            let result = Terminal::enter(signals);
-            if interrupted() {
-                continue;
+            match Terminal::enter(signals) {
+                Err(_) if interrupted() => continue,
+                result => screen = Some(result?),
             }
-            screen = Some(result?);
         }
         let now = Instant::now();
         if !v.paused && next.is_none_or(|t| now >= t) {
@@ -321,16 +304,11 @@ pub fn monitor(
         if interrupted() {
             continue;
         }
-        let result = write(&frame);
+        let input = write(&frame).and_then(|()| signals.key(next));
         if interrupted() {
             continue;
         }
-        result?;
-        let key = signals.key(next)?;
-        if interrupted() {
-            continue;
-        }
-        match key {
+        match input? {
             Some(b'q' | b'Q') => break,
             Some(b'r' | b'R') => v.rebuild = !v.rebuild,
             Some(b' ') => {
