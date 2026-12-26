@@ -98,7 +98,8 @@ stalled:
 	errx(1, "dashboard failed to pause, resume or reset the terminal");
 exited:
 	if (status || tcgetattr(slave, &after) || saved.c_lflag != after.c_lflag ||
-	    saved.c_iflag != after.c_iflag || flags != fcntl(slave, F_GETFL))
+	    saved.c_iflag != after.c_iflag || saved.c_cc[VMIN] != after.c_cc[VMIN] ||
+	    saved.c_cc[VTIME] != after.c_cc[VTIME] || flags != fcntl(slave, F_GETFL))
 		errx(1, "dashboard failed or terminal settings changed");
 	close(master);
 	close(slave);

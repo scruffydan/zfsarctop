@@ -63,26 +63,32 @@ bool interrupted(void) {
 	return quit || suspend_requested;
 }
 
-static void leave(const struct termios *saved) {
+static void leave(const struct termios *saved, const sigset_t *blocked) {
+	// A second Ctrl-Z must not interrupt the reset before the shell takes over.
+	sigset_t previous;
+	bool masked = sigprocmask(SIG_BLOCK, blocked, &previous) == 0;
+	clearerr(stdout);
 	fputs("\033[0m\033[?25h\033[?1049l", stdout);
 	fflush(stdout);
 	if (tcsetattr(STDIN_FILENO, TCSADRAIN, saved) == -1 &&
 	    tcsetattr(STDIN_FILENO, TCSANOW, saved) == -1)
 		warnx("could not restore terminal settings, run stty sane");
+	if (masked)
+		sigprocmask(SIG_SETMASK, &previous, NULL);
 }
 
-static bool enter(const struct termios *saved) {
+static const char *enter(const struct termios *saved, const sigset_t *blocked) {
 	struct termios mode = *saved;
 	mode.c_lflag &= ~(ECHO | ICANON);
 	// A terminal signal may flush pending input after pselect reports it.
 	mode.c_cc[VMIN] = mode.c_cc[VTIME] = 0;
 	if (tcsetattr(STDIN_FILENO, TCSADRAIN, &mode) == -1)
-		return false;
+		return "cannot set terminal mode";
 	if (fputs("\033[?1049h\033[?25l", stdout) == EOF || fflush(stdout) == EOF) {
-		leave(saved);
-		return false;
+		leave(saved, blocked);
+		return "cannot write dashboard";
 	}
-	return true;
+	return NULL;
 }
 
 static bool display(const struct view *v, const struct snapshot *s) {
@@ -144,11 +150,12 @@ static const char *run(struct collector *c, struct view *v) {
 	while (!quit) {
 		if (suspend_requested) {
 			if (!can_suspend()) {
+				clearerr(stdout);
 				suspend_requested = 0;
 				continue;
 			}
 			if (entered)
-				leave(&saved);
+				leave(&saved, &blocked);
 			entered = false;
 			next = 0;
 			if (!quit && !suspend_monitor()) {
@@ -157,13 +164,16 @@ static const char *run(struct collector *c, struct view *v) {
 			}
 			continue;
 		}
-		if (!entered && !enter(&saved)) {
-			if (interrupted())
+		if (!entered) {
+			error = enter(&saved, &blocked);
+			if (error && interrupted()) {
+				error = NULL;
 				continue;
-			error = "cannot set terminal mode";
-			break;
+			}
+			if (error)
+				break;
+			entered = true;
 		}
-		entered = true;
 		if (!v->paused && monotime() >= next) {
 			// Start a new rate history after pause or suspension.
 			if (!next) {
@@ -225,7 +235,7 @@ static const char *run(struct collector *c, struct view *v) {
 		}
 	}
 	if (entered)
-		leave(&saved);
+		leave(&saved, &blocked);
 	sigprocmask(SIG_SETMASK, &original, NULL);
 	return error;
 }
