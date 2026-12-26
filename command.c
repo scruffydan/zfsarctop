@@ -30,10 +30,7 @@ char *command(char *const argv[]) {
 		if (null == -1 || dup2(null, STDIN_FILENO) == -1 ||
 		    dup2(fds[1], STDOUT_FILENO) == -1 || dup2(STDIN_FILENO, STDERR_FILENO) == -1)
 			_exit(126);
-		if (fds[1] > STDERR_FILENO)
-			close(fds[1]);
-		if (null > STDERR_FILENO)
-			close(null);
+		closefrom(STDERR_FILENO + 1);
 		sigset_t empty;
 		sigemptyset(&empty);
 		sigprocmask(SIG_SETMASK, &empty, NULL);
@@ -54,13 +51,12 @@ char *command(char *const argv[]) {
 	char *text = NULL;
 	size_t size = 0;
 	FILE *fp = fdopen(fds[0], "r");
-	bool ok = false;
-	if (fp) {
-		ok = !interrupted() && getdelim(&text, &size, '\0', fp) > 0 && feof(fp) && !ferror(fp);
+	bool ok = fp && !interrupted() && getdelim(&text, &size, '\0', fp) > 0 &&
+	    feof(fp) && !ferror(fp);
+	if (fp)
 		fclose(fp);
-	} else {
+	else
 		close(fds[0]);
-	}
 	int status;
 	pid_t result;
 	do {

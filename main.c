@@ -120,6 +120,8 @@ static const char *run(struct collector *c, struct view *v) {
 	struct sigaction old, action = {.sa_handler = handle_signal};
 	sigemptyset(&action.sa_mask);
 	sigemptyset(&blocked);
+	if (sigprocmask(SIG_BLOCK, NULL, &waiting) == -1)
+		err(1, "sigprocmask");
 	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
 		int sig = signals[i];
 		if (v->once && (sig == SIGWINCH || sig == SIGTSTP || sig == SIGPIPE))
@@ -129,6 +131,7 @@ static const char *run(struct collector *c, struct view *v) {
 		    (old.sa_handler != SIG_IGN && sigaction(sig, &action, NULL) == -1))
 			err(1, "sigaction");
 		sigaddset(&blocked, sig);
+		sigdelset(&waiting, sig);
 	}
 	setvbuf(stdout, NULL, _IOFBF, 16384);
 	if (v->once) {
@@ -137,20 +140,14 @@ static const char *run(struct collector *c, struct view *v) {
 			return error;
 		return display(v, &c->data) ? NULL : "cannot write report";
 	}
-	// Defer resizes until pselect, but let quit and suspend interrupt probes.
-	if (sigprocmask(SIG_BLOCK, &blocked, &original) == -1)
-		return "cannot block terminal signals";
 	struct termios saved;
-	if (tcgetattr(STDIN_FILENO, &saved) == -1) {
-		sigprocmask(SIG_SETMASK, &original, NULL);
+	if (tcgetattr(STDIN_FILENO, &saved) == -1)
 		return quit ? NULL : "cannot set terminal mode";
-	}
-	waiting = original;
-	for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++)
-		sigdelset(&waiting, signals[i]);
+	// Defer resizes until pselect, but let quit and suspend interrupt probes.
 	active = waiting;
 	sigaddset(&active, SIGWINCH);
-	sigprocmask(SIG_SETMASK, &active, NULL);
+	if (sigprocmask(SIG_SETMASK, &active, &original) == -1)
+		return "cannot block terminal signals";
 
 	const char *error = NULL;
 	bool entered = false;
@@ -204,9 +201,8 @@ static const char *run(struct collector *c, struct view *v) {
 			v->width = ws.ws_col;
 			v->height = ws.ws_row;
 		}
-		if (!display(v, &c->data)) {
-			if (interrupted())
-				continue;
+		// An interrupted frame falls through to the signal check below.
+		if (!display(v, &c->data) && !interrupted()) {
 			error = "cannot write dashboard";
 			break;
 		}
