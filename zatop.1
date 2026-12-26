@@ -60,8 +60,8 @@ to resume with a fresh rate history.
 Quit.
 .El
 .Pp
-The dashboard waits for the terminal to accept output, including when
-quitting or suspending.
+The dashboard expects blocking terminal output.
+Quitting or suspending can wait for queued output to drain.
 If Ctrl-S pauses output, press Ctrl-Q to resume.
 .Sh DISPLAY
 The ARC bar shows the current size relative to its adaptive target.

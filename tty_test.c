@@ -53,6 +53,7 @@ int main(void) {
 		err(1, "openpty");
 	saved.c_iflag |= IXON;
 	saved.c_iflag &= ~IXANY;
+	saved.c_cc[VTIME] = 1;
 	if (tcsetattr(slave, TCSANOW, &saved))
 		err(1, "tcsetattr");
 	int flags = fcntl(slave, F_GETFL);

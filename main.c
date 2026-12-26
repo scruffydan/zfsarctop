@@ -67,6 +67,14 @@ static void leave(const struct termios *saved, const sigset_t *blocked) {
 	// A second Ctrl-Z must not interrupt the reset before the shell takes over.
 	sigset_t previous;
 	bool masked = sigprocmask(SIG_BLOCK, blocked, &previous) == 0;
+	// Even with signals blocked, the tty can discard queued output on Ctrl-C.
+	struct termios mode;
+	if (tcgetattr(STDIN_FILENO, &mode) == 0) {
+		mode.c_lflag |= NOFLSH;
+		(void)tcsetattr(STDIN_FILENO, TCSANOW, &mode);
+	}
+	if (ferror(stdout))
+		(void)tcdrain(STDOUT_FILENO);
 	clearerr(stdout);
 	fputs("\033[0m\033[?25h\033[?1049l", stdout);
 	fflush(stdout);
