@@ -92,7 +92,7 @@ fn health(text: &str) -> String {
     }
 }
 
-// Use the system decimal parser for the one floating-point input.
+// smart supplies a whitespace-free token. We keep the C locale so strtod reads '.'.
 fn celsius(token: &str) -> Option<f64> {
     // Exclude the extra hexadecimal and NaN payload syntax accepted by strtod.
     if token.is_empty() || token.contains(['x', 'X', '(']) {

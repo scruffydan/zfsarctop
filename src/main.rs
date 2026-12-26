@@ -45,7 +45,7 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Option<(View, Optio
         while let Some(flag) = flags.next() {
             let rest = flags.as_str();
             match flag {
-                'h' => return Ok(None),
+                'h' => return Ok(None), // Help ends parsing immediately, including for --help.
                 '1' | 'r' => {
                     let target = if flag == '1' {
                         &mut view.once
