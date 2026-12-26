@@ -65,12 +65,15 @@ char *command(char *const argv[]) {
 		result = waitpid(pid, &status, 0);
 	} while (result == -1 && errno == EINTR);
 	int code = result > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-	if (ok && code == 0)
+	if (ok && code == 0 && !interrupted())
 		return text;
 	free(text);
-	if (interrupted())
+	if (interrupted()) {
+		// Killing timeout can leave its children for us to reap.
+		while (waitpid(-pid, NULL, 0) > 0 || errno == EINTR)
+			continue;
 		errno = EINTR;
-	else if (result > 0) {
+	} else if (result > 0) {
 		switch (code) {
 		case 124: errno = ETIMEDOUT; break;
 		case 126: errno = EACCES; break;

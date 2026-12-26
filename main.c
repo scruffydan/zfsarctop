@@ -6,6 +6,7 @@
 #include <sys/select.h>
 #include <sys/utsname.h>
 #ifdef __FreeBSD__
+#include <sys/procctl.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
 #endif
@@ -300,8 +301,12 @@ int main(int argc, char **argv) {
 	// Probes need waitpid status even if the launcher auto-reaps children.
 	if (signal(SIGCHLD, SIG_DFL) == SIG_ERR)
 		err(1, "SIGCHLD");
+#ifdef __FreeBSD__
+	// Adopt any orphaned probes before propagating a report interrupt.
+	if (procctl(P_PID, 0, PROC_REAP_ACQUIRE, NULL) == -1 && errno != EBUSY)
+		err(1, "cannot acquire child reaper");
+#endif
 	const char *error = run(&c, &v);
-	// Reap the isolated probe group before propagating a report interrupt.
 	if (v.once && quit) {
 		int sig = quit;
 		signal(sig, SIG_DFL);
