@@ -88,9 +88,11 @@ press Ctrl-Q to resume. Use Space to pause sampling.
 If a launcher sets standard output to nonblocking mode, a full terminal
 queue can cause the dashboard to exit with a write error.
 
-Each probe has a four-second timeout. If you interrupt a probe, `zatop`
-signals its process group and waits briefly for cleanup. A process stuck
-in kernel I/O may outlive the dashboard.
+Each probe runs under a four-second timeout. If the timeout command itself
+hangs, `zatop` stops waiting after five seconds. On interruption or timeout,
+it signals the probe's process group and waits briefly for cleanup. A process
+stuck in kernel I/O may outlive the dashboard. While it remains, `zatop`
+skips optional probes and continues sampling ARC counters.
 
 ```sh
 zatop -d 5         # refresh every five seconds

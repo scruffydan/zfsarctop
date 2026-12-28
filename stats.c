@@ -153,13 +153,15 @@ static void rate(struct graph *g, struct counter delta, double seconds) {
 const char *sample(struct collector *c) {
 	struct snapshot *s = &c->data;
 	struct counter next[NFIELDS] = {0};
-	char *raw = command(PROBE("/sbin/sysctl", "kstat.zfs.misc.arcstats"));
+	char *raw = command(PROBE("/sbin/sysctl", "kstat.zfs.misc.arcstats"), false);
 	if (!raw) {
 		switch (errno) {
 		case EINTR: return "reading ARC counters interrupted";
 		case ETIMEDOUT: return "reading ARC counters timed out";
 		case ENOENT: return "cannot find /usr/bin/timeout or /sbin/sysctl";
 		case EACCES: return "cannot execute /usr/bin/timeout or /sbin/sysctl";
+		case EAGAIN: case ENOMEM: case EMFILE: case ENFILE:
+			return "insufficient resources to read ARC counters";
 		default: return "cannot read ARC counters (is ZFS loaded?)";
 		}
 	}
@@ -197,7 +199,7 @@ const char *sample(struct collector *c) {
 		now = monotime();
 		if (!probes[i].argv || now < *probes[i].due)
 			continue;
-		raw = command(probes[i].argv);
+		raw = command(probes[i].argv, true);
 		if (!raw && errno == EINTR)
 			break;
 		probes[i].parse(c, raw);

@@ -47,7 +47,7 @@ struct screen {
 
 double monotime(void);
 bool interrupted(void);
-char *command(char *const argv[]);
+char *command(char *const argv[], bool optional);
 const char *sample(struct collector *);
 void render(struct screen *, const struct view *, const struct snapshot *);
 

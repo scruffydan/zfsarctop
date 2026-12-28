@@ -36,9 +36,10 @@ fixture(const char *path)
 
 // Supply the same data to the collector without requiring a pool or privileges.
 char *
-command(char *const argv[])
+command(char *const argv[], bool optional)
 {
 	const char *text;
+	CHECK(optional == (strcmp(argv[5], "kstat.zfs.misc.arcstats") != 0));
 	if (!strcmp(argv[5], "kstat.zfs.misc.arcstats")) {
 		now += 1.5;
 		text = arc;

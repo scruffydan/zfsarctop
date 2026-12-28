@@ -14,6 +14,15 @@
 #include <unistd.h>
 
 static volatile sig_atomic_t cancelled;
+static int clock_speed = 1;
+
+double
+monotime(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (ts.tv_sec + ts.tv_nsec / 1e9) * clock_speed;
+}
 
 static void
 cancel(int sig)
@@ -53,28 +62,42 @@ main(int argc, char **argv)
 		}
 		fputs("diagnostic", stderr);
 		fputs("probe", stdout);
+		if (!strcmp(argv[1], "stall") || !strcmp(argv[1], "stall-after-eof")) {
+			fflush(stdout);
+			if (!strcmp(argv[1], "stall-after-eof"))
+				close(STDOUT_FILENO);
+			sleep(3);
+		}
 		return !strcmp(argv[1], "timeout") ? 124 : 0;
 	}
-	char *out = command((char *[]){argv[0], "probe", NULL});
+	char *out = command((char *[]){argv[0], "probe", NULL}, false);
 	if (!out || strcmp(out, "probe")) {
 		fprintf(stderr, "probe was not isolated or output was not captured\n");
 		free(out);
 		return 1;
 	}
 	free(out);
-	out = command((char *[]){argv[0], "timeout", NULL});
+	out = command((char *[]){argv[0], "timeout", NULL}, false);
 	if (out || errno != ETIMEDOUT) {
 		fprintf(stderr, "timed-out probe returned partial data or wrong error\n");
 		free(out);
 		return 1;
 	}
 	errno = EACCES;
-	out = command((char *[]){argv[0], "signal", NULL});
+	out = command((char *[]){argv[0], "signal", NULL}, false);
 	if (out || errno != EIO) {
 		fprintf(stderr, "signal-killed probe returned a stale error\n");
 		free(out);
 		return 1;
 	}
+	// Exercise the parent's deadline independently of the timeout utility.
+	clock_speed = 20;
+	for (int eof = 0; eof <= 1; eof++) {
+		out = command((char *[]){argv[0], eof ? "stall-after-eof" : "stall", NULL}, true);
+		if (out || errno != ETIMEDOUT || waitpid(-1, NULL, WNOHANG) != -1 || errno != ECHILD)
+			errx(1, "stalled probe leaked output, a child or the wrong error");
+	}
+	clock_speed = 1;
 #ifdef __FreeBSD__
 	// Only FreeBSD adopts the grandchild in this test.
 	if (procctl(P_PID, 0, PROC_REAP_ACQUIRE, NULL) == -1 && errno != EBUSY)
@@ -86,7 +109,7 @@ main(int argc, char **argv)
 		err(1, "sigaction");
 	char pid[32];
 	snprintf(pid, sizeof(pid), "%ld", (long)getpid());
-	out = command((char *[]){argv[0], "interrupt", pid, NULL});
+	out = command((char *[]){argv[0], "interrupt", pid, NULL}, false);
 	if (out || errno != EINTR || waitpid(-1, NULL, WNOHANG) != -1 || errno != ECHILD)
 		errx(1, "interrupted probe left children or returned the wrong error");
 	puts("command tests passed");
