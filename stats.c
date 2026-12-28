@@ -157,7 +157,7 @@ static void rate(struct graph *g, struct counter delta, double seconds) {
 const char *sample(struct collector *c) {
 	struct snapshot *s = &c->data;
 	struct counter next[NFIELDS] = {0};
-	char *raw = command(PROBE("/sbin/sysctl", "kstat.zfs.misc.arcstats"), NULL);
+	char *raw = command(PROBE("/sbin/sysctl", "kstat.zfs.misc.arcstats"));
 	if (!raw) {
 		switch (errno) {
 		case EINTR: return "reading ARC counters interrupted";
@@ -193,26 +193,25 @@ const char *sample(struct collector *c) {
 void sample_optional(struct collector *c) {
 	// Interrupted probes keep their last reading and stay due for retry.
 	const struct {
-		struct probe *state;
+		double *due;
 		int interval;
 		void (*parse)(struct collector *, char *);
 		char **argv;
 	} probes[] = {
-		{&c->health, 10, pool_health, PROBE("/sbin/zpool", "list", "-H", "-o", "name,health")},
-		{&c->capacity, 10, cache_capacity, PROBE("/sbin/zpool", "iostat", "-pv")},
-		{&c->smart, 60, smart_summary, c->nvme ?
+		{&c->next_health, 10, pool_health, PROBE("/sbin/zpool", "list", "-H", "-o", "name,health")},
+		{&c->next_capacity, 10, cache_capacity, PROBE("/sbin/zpool", "iostat", "-pv")},
+		{&c->next_smart, 60, smart_summary, c->nvme ?
 		    PROBE("/sbin/nvmecontrol", "logpage", "-p", "2", (char *)c->nvme) : NULL}
 	};
 	for (size_t i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
-		struct probe *state = probes[i].state;
 		double now = monotime();
-		if (!probes[i].argv || now < state->due)
+		if (!probes[i].argv || now < *probes[i].due)
 			continue;
-		char *raw = command(probes[i].argv, &state->pending);
+		char *raw = command(probes[i].argv);
 		if (!raw && errno == EINTR)
 			break;
 		probes[i].parse(c, raw);
 		free(raw);
-		state->due = now + probes[i].interval;
+		*probes[i].due = now + probes[i].interval;
 	}
 }

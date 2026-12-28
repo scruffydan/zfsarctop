@@ -36,10 +36,9 @@ fixture(const char *path)
 
 // Supply the same data to the collector without requiring a pool or privileges.
 char *
-command(char *const argv[], pid_t *pending)
+command(char *const argv[])
 {
 	const char *text;
-	CHECK((pending != NULL) == (strcmp(argv[5], "kstat.zfs.misc.arcstats") != 0));
 	if (!strcmp(argv[5], "kstat.zfs.misc.arcstats")) {
 		now += 1.5;
 		text = arc;
@@ -115,19 +114,19 @@ test_sample(void)
 	char *saved = table;
 	table = "cache 10 20\n  disk 10 20\ncache - -\n  a 3 4\n"
 	    "logs\n  b 5 6\nother\ncache - -\n  c 7 8\n";
-	c.capacity.due = 0;
+	c.next_capacity = 0;
 	CHECK(!sample(&c) && s->capacity == 22);
 	table = "cache - -\n  a 3 4\n  b - 6\n";
-	c.capacity.due = 0;
+	c.next_capacity = 0;
 	CHECK(!sample(&c) && !s->capacity);
 	table = "cache - -\n  a 18446744073709551615 1\n";
-	c.capacity.due = 0;
+	c.next_capacity = 0;
 	CHECK(!sample(&c) && !s->capacity);
 	table = saved;
 
 	saved = smart;
 	smart = NULL;
-	c.smart.due = 0;
+	c.next_smart = 0;
 	CHECK(!sample(&c) && strstr(s->smart, "unavailable"));
 	smart = saved;
 	saved = arc;

@@ -2,7 +2,6 @@
 #ifndef ZATOP_H
 #define ZATOP_H
 
-#include <sys/types.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
@@ -27,16 +26,10 @@ struct snapshot {
 	time_t at;
 };
 
-struct probe {
-	double due;
-	pid_t pending;
-};
-
 struct collector {
 	struct snapshot data;
 	const char *nvme;
-	double previous;
-	struct probe health, capacity, smart;
+	double previous, next_health, next_capacity, next_smart;
 };
 
 struct view {
@@ -54,7 +47,7 @@ struct screen {
 
 double monotime(void);
 bool interrupted(void);
-char *command(char *const argv[], pid_t *pending);
+char *command(char *const argv[]);
 const char *sample(struct collector *);
 void sample_optional(struct collector *);
 void render(struct screen *, const struct view *, const struct snapshot *);

@@ -20,14 +20,11 @@ static bool reap(pid_t target) {
 	return child == 0;
 }
 
-// timeout can itself wait indefinitely for a child stuck in kernel I/O.
-// Bound both the pipe read and the wait after EOF. Short waits also cover a
-// signal arriving just after the interrupted() check.
-static int read_output(int fd, FILE *fp, double deadline) {
+// Short waits let us notice a signal arriving just after interrupted().
+// The timeout utility handles the probe's time limit.
+static int read_output(int fd, FILE *fp) {
 	struct pollfd input = {.fd = fd, .events = POLLIN};
 	while (!interrupted()) {
-		if (monotime() >= deadline)
-			return ETIMEDOUT;
 		int ready = poll(&input, 1, 100);
 		if (!ready || (ready < 0 && errno == EINTR))
 			continue;
@@ -49,12 +46,11 @@ static int read_output(int fd, FILE *fp, double deadline) {
 }
 
 static int capture(int fd, pid_t pid, char **text) {
-	double deadline = monotime() + 5;
 	size_t size = 0;
 	FILE *fp = open_memstream(text, &size);
 	if (!fp)
 		return errno;
-	int error = read_output(fd, fp, deadline);
+	int error = read_output(fd, fp);
 	errno = 0;
 	if (fclose(fp) != 0 && !error)
 		error = errno ? errno : EIO;
@@ -77,8 +73,6 @@ static int capture(int fd, pid_t pid, char **text) {
 		}
 		if (result < 0 && errno != EINTR)
 			return errno;
-		if (monotime() >= deadline)
-			return ETIMEDOUT;
 		usleep(1000);
 	}
 	return EINTR;
@@ -86,21 +80,14 @@ static int capture(int fd, pid_t pid, char **text) {
 
 // Capture base-system commands without a shell, including for privileged SMART
 // reads. The caller owns the returned buffer. A failed or empty result is NULL.
-char *command(char *const argv[], pid_t *pending) {
+char *command(char *const argv[]) {
 	int fds[2];
 	if (interrupted()) {
 		errno = EINTR;
 		return NULL;
 	}
-	// Collect late exits, but only skip a probe if its own group is stuck.
+	// A child from before suspension may have exited late.
 	reap(-1);
-	if (pending && *pending) {
-		if (reap(-*pending)) {
-			errno = ETIMEDOUT;
-			return NULL;
-		}
-		*pending = 0;
-	}
 	if (pipe(fds) == -1)
 		return NULL;
 	pid_t pid = fork();
@@ -142,12 +129,7 @@ char *command(char *const argv[], pid_t *pending) {
 		return text;
 	free(text);
 	// Only signal a group we still have a child in, then allow 0.5s to exit.
-	for (int i = 0; reap(-pid); i++) {
-		if (i == 50) {
-			if (pending)
-				*pending = pid;
-			break;
-		}
+	for (int i = 0; reap(-pid) && i < 50; i++) {
 		if (!i)
 			kill(-pid, SIGKILL);
 		usleep(10000);
