@@ -91,8 +91,8 @@ queue can cause the dashboard to exit with a write error.
 Each probe runs under a four-second timeout. If the timeout command itself
 hangs, `zatop` stops waiting after five seconds. On interruption or timeout,
 it signals the probe's process group and waits briefly for cleanup. A process
-stuck in kernel I/O may outlive the dashboard. While it remains, `zatop`
-skips optional probes and continues sampling ARC counters.
+stuck in kernel I/O may outlive the dashboard. If an optional probe stays
+stuck, `zatop` skips that probe and continues collecting the other readings.
 
 ```sh
 zatop -d 5         # refresh every five seconds

@@ -154,7 +154,7 @@ static const char *run(struct collector *c, struct view *v) {
 		return "cannot block terminal signals";
 
 	const char *error = NULL;
-	bool entered = false;
+	bool entered = false, retry_optional = false;
 	double next = 0;
 	while (!quit) {
 		if (suspend_requested) {
@@ -187,14 +187,20 @@ static const char *run(struct collector *c, struct view *v) {
 			// Start a new rate history after pause or suspension.
 			if (!next) {
 				c->previous = 0;
+				retry_optional = false;
 				next = monotime();
 			}
-			error = sample(c);
-			// Keep interrupted probes due even when the shell can't suspend us.
+			if (retry_optional)
+				sample_optional(c);
+			else
+				error = sample(c);
 			if (interrupted()) {
+				// An ignored Ctrl-Z must not add another ARC interval.
+				retry_optional = !error;
 				error = NULL;
 				continue;
 			}
+			retry_optional = false;
 			if (error)
 				break;
 			next += v->delay;

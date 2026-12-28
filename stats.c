@@ -104,6 +104,10 @@ static void pool_health(struct collector *c, char *text) {
 
 static void smart_summary(struct collector *c, char *text) {
 	struct snapshot *s = &c->data;
+	if (!text && errno == ETIMEDOUT) {
+		snprintf(s->smart, sizeof(s->smart), "%s  SMART probe timed out", c->nvme);
+		return;
+	}
 	char temp[32] = "-";
 	char *wear = NULL, *spare = NULL, *errors = NULL, *line;
 	while ((line = strsep(&text, "\n"))) {
@@ -153,7 +157,7 @@ static void rate(struct graph *g, struct counter delta, double seconds) {
 const char *sample(struct collector *c) {
 	struct snapshot *s = &c->data;
 	struct counter next[NFIELDS] = {0};
-	char *raw = command(PROBE("/sbin/sysctl", "kstat.zfs.misc.arcstats"), false);
+	char *raw = command(PROBE("/sbin/sysctl", "kstat.zfs.misc.arcstats"), NULL);
 	if (!raw) {
 		switch (errno) {
 		case EINTR: return "reading ARC counters interrupted";
@@ -182,29 +186,33 @@ const char *sample(struct collector *c) {
 	rate(&s->writes, s->interval[L2_WRITE], elapsed);
 	c->previous = now;
 	s->at = time(NULL);
+	sample_optional(c);
+	return NULL;
+}
 
+void sample_optional(struct collector *c) {
 	// Interrupted probes keep their last reading and stay due for retry.
 	const struct {
-		double *due;
+		struct probe *state;
 		int interval;
 		void (*parse)(struct collector *, char *);
 		char **argv;
 	} probes[] = {
-		{&c->next_health, 10, pool_health, PROBE("/sbin/zpool", "list", "-H", "-o", "name,health")},
-		{&c->next_capacity, 10, cache_capacity, PROBE("/sbin/zpool", "iostat", "-pv")},
-		{&c->next_smart, 60, smart_summary, c->nvme ?
+		{&c->health, 10, pool_health, PROBE("/sbin/zpool", "list", "-H", "-o", "name,health")},
+		{&c->capacity, 10, cache_capacity, PROBE("/sbin/zpool", "iostat", "-pv")},
+		{&c->smart, 60, smart_summary, c->nvme ?
 		    PROBE("/sbin/nvmecontrol", "logpage", "-p", "2", (char *)c->nvme) : NULL}
 	};
 	for (size_t i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
-		now = monotime();
-		if (!probes[i].argv || now < *probes[i].due)
+		struct probe *state = probes[i].state;
+		double now = monotime();
+		if (!probes[i].argv || now < state->due)
 			continue;
-		raw = command(probes[i].argv, true);
+		char *raw = command(probes[i].argv, &state->pending);
 		if (!raw && errno == EINTR)
 			break;
 		probes[i].parse(c, raw);
 		free(raw);
-		*probes[i].due = now + probes[i].interval;
+		state->due = now + probes[i].interval;
 	}
-	return NULL;
 }

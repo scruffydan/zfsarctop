@@ -80,9 +80,9 @@ On interruption or timeout,
 .Nm
 signals the probe's process group and waits briefly for cleanup.
 A process stuck in kernel I/O may outlive the dashboard.
-While it remains,
+If an optional probe stays stuck,
 .Nm
-skips optional probes and continues sampling ARC counters.
+skips that probe and continues collecting the other readings.
 .Sh DISPLAY
 The ARC bar shows the current size relative to its adaptive target.
 The L2ARC bar shows allocated space relative to combined cache capacity

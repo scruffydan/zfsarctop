@@ -39,8 +39,11 @@ static int read_output(int fd, FILE *fp, double deadline) {
 			continue;
 		if (n <= 0)
 			return n == 0 ? 0 : errno;
-		if (memchr(buf, '\0', n) || fwrite(buf, 1, n, fp) != (size_t)n || ferror(fp))
+		if (memchr(buf, '\0', n))
 			return EIO;
+		errno = 0;
+		if (fwrite(buf, 1, n, fp) != (size_t)n || ferror(fp))
+			return errno ? errno : EIO;
 	}
 	return EINTR;
 }
@@ -52,8 +55,9 @@ static int capture(int fd, pid_t pid, char **text) {
 	if (!fp)
 		return errno;
 	int error = read_output(fd, fp, deadline);
-	if (fclose(fp) != 0)
-		return EIO;
+	errno = 0;
+	if (fclose(fp) != 0 && !error)
+		error = errno ? errno : EIO;
 	if (error)
 		return error;
 
@@ -82,16 +86,20 @@ static int capture(int fd, pid_t pid, char **text) {
 
 // Capture base-system commands without a shell, including for privileged SMART
 // reads. The caller owns the returned buffer. A failed or empty result is NULL.
-char *command(char *const argv[], bool optional) {
+char *command(char *const argv[], pid_t *pending) {
 	int fds[2];
 	if (interrupted()) {
 		errno = EINTR;
 		return NULL;
 	}
-	// Don't pile up optional probes behind a stuck device. Keep sampling ARC.
-	if (reap(-1) && optional) {
-		errno = EBUSY;
-		return NULL;
+	// Collect late exits, but only skip a probe if its own group is stuck.
+	reap(-1);
+	if (pending && *pending) {
+		if (reap(-*pending)) {
+			errno = ETIMEDOUT;
+			return NULL;
+		}
+		*pending = 0;
 	}
 	if (pipe(fds) == -1)
 		return NULL;
@@ -134,7 +142,12 @@ char *command(char *const argv[], bool optional) {
 		return text;
 	free(text);
 	// Only signal a group we still have a child in, then allow 0.5s to exit.
-	for (int i = 0; reap(-pid) && i < 50; i++) {
+	for (int i = 0; reap(-pid); i++) {
+		if (i == 50) {
+			if (pending)
+				*pending = pid;
+			break;
+		}
 		if (!i)
 			kill(-pid, SIGKILL);
 		usleep(10000);
