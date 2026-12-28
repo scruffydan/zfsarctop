@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd December 26, 2026
+.Dd December 28, 2026
 .Dt ZATOP 1
 .Os
 .Sh NAME
@@ -72,11 +72,12 @@ The dashboard expects blocking terminal output.
 Quitting or suspending can wait for queued output to drain.
 If Ctrl-S pauses output, press Ctrl-Q to resume.
 .Pp
-Each probe has a four-second timeout.
+Each probe runs under a four-second timeout.
+A probe stuck in kernel I/O can still delay a refresh.
 When interrupted,
 .Nm
 signals the probe's process group and waits briefly for cleanup.
-A process stuck in kernel I/O may outlive the dashboard.
+A stuck process may outlive the dashboard.
 .Sh DISPLAY
 The ARC bar shows the current size relative to its adaptive target.
 The L2ARC bar shows allocated space relative to combined cache capacity

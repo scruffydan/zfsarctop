@@ -64,7 +64,11 @@ static void cache_capacity(struct collector *c, char *text) {
 		if (!name)
 			continue;
 		if (!indented) {
-			cache = strcmp(name, "cache") == 0;
+			// A pool named "cache" has numeric alloc/free columns.
+			char *alloc = strtok_r(NULL, " \t", &save);
+			char *free_space = strtok_r(NULL, " \t", &save);
+			cache = !strcmp(name, "cache") && alloc && !strcmp(alloc, "-") &&
+			    free_space && !strcmp(free_space, "-");
 			continue;
 		}
 		if (!cache)
@@ -100,6 +104,10 @@ static void pool_health(struct collector *c, char *text) {
 
 static void smart_summary(struct collector *c, char *text) {
 	struct snapshot *s = &c->data;
+	if (!text && errno == ETIMEDOUT) {
+		snprintf(s->smart, sizeof(s->smart), "%s  SMART probe timed out", c->nvme);
+		return;
+	}
 	char temp[32] = "-";
 	char *wear = NULL, *spare = NULL, *errors = NULL, *line;
 	while ((line = strsep(&text, "\n"))) {
@@ -156,6 +164,8 @@ const char *sample(struct collector *c) {
 		case ETIMEDOUT: return "reading ARC counters timed out";
 		case ENOENT: return "cannot find /usr/bin/timeout or /sbin/sysctl";
 		case EACCES: return "cannot execute /usr/bin/timeout or /sbin/sysctl";
+		case EAGAIN: case ENOMEM: case EMFILE: case ENFILE:
+			return "insufficient resources to read ARC counters";
 		default: return "cannot read ARC counters (is ZFS loaded?)";
 		}
 	}
@@ -176,7 +186,11 @@ const char *sample(struct collector *c) {
 	rate(&s->writes, s->interval[L2_WRITE], elapsed);
 	c->previous = now;
 	s->at = time(NULL);
+	sample_optional(c);
+	return NULL;
+}
 
+void sample_optional(struct collector *c) {
 	// Interrupted probes keep their last reading and stay due for retry.
 	const struct {
 		double *due;
@@ -190,15 +204,14 @@ const char *sample(struct collector *c) {
 		    PROBE("/sbin/nvmecontrol", "logpage", "-p", "2", (char *)c->nvme) : NULL}
 	};
 	for (size_t i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
-		now = monotime();
+		double now = monotime();
 		if (!probes[i].argv || now < *probes[i].due)
 			continue;
-		raw = command(probes[i].argv);
+		char *raw = command(probes[i].argv);
 		if (!raw && errno == EINTR)
 			break;
 		probes[i].parse(c, raw);
 		free(raw);
 		*probes[i].due = now + probes[i].interval;
 	}
-	return NULL;
 }

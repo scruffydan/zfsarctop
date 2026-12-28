@@ -112,13 +112,14 @@ test_sample(void)
 	CHECK(health_calls == 2 && capacity_calls == 3 && smart_calls == 1);
 
 	char *saved = table;
-	table = "cache\n  a 3 4\nlogs\n  b 5 6\nother\ncache\n  c 7 8\n";
+	table = "cache 10 20\n  disk 10 20\ncache - -\n  a 3 4\n"
+	    "logs\n  b 5 6\nother\ncache - -\n  c 7 8\n";
 	c.next_capacity = 0;
 	CHECK(!sample(&c) && s->capacity == 22);
-	table = "cache\n  a 3 4\n  b - 6\n";
+	table = "cache - -\n  a 3 4\n  b - 6\n";
 	c.next_capacity = 0;
 	CHECK(!sample(&c) && !s->capacity);
-	table = "cache\n  a 18446744073709551615 1\n";
+	table = "cache - -\n  a 18446744073709551615 1\n";
 	c.next_capacity = 0;
 	CHECK(!sample(&c) && !s->capacity);
 	table = saved;
@@ -324,6 +325,9 @@ test_display(void)
 	render(&out, &v, s);
 	CHECK(!find(&out, "\033") && !find(&out, "/s") && find(&out, "4.00 KiB"));
 	CHECK(!find(&out, "Now") && find(&out, "98.50%") && find(&out, "25.00%"));
+	v.rebuild = true;
+	render(&out, &v, s);
+	CHECK(find(&out, "40.00 GiB") && find(&out, "31.9 C") && !find(&out, "I/O totals"));
 	v.once = false;
 	for (v.width = 40; v.width <= MAX_WIDTH + 1; v.width++) {
 		for (int rebuild = 0; rebuild <= 1; rebuild++) {
@@ -365,6 +369,13 @@ test_display(void)
 	render(&out, &v, s);
 	bar = find(&out, "75.0%");
 	CHECK(bar && strstr(bar, " 0.0%"));
+
+	// A target reduction can temporarily leave the ARC far above target.
+	v.width = 76;
+	s->stats[TARGET].value = 64ULL << 20;
+	render(&out, &v, s);
+	bar = find(&out, "19200.0%");
+	CHECK(bar && columns(bar) == v.width);
 }
 
 int

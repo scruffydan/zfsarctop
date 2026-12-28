@@ -86,12 +86,15 @@ static struct text meter(int width, struct counter used, uint64_t total) {
 	if (!total)
 		return format("Capacity unavailable");
 	double fraction = (double)used.value / total;
-	int length = width - 10;
+	struct text percent = format("%6.1f%%", 100 * fraction);
+	int length = width - 3 - (int)strlen(percent.str);
+	if (length < 1)
+		return percent;
 	int fill = fraction >= 1 ? length : (int)(fraction * length + 0.5);
 	char bar[SUMMARY_WIDTH];
 	memset(bar, '#', fill);
 	memset(bar + fill, '.', length - fill);
-	return format("[%.*s] %6.1f%%", length, bar, 100 * fraction);
+	return format("[%.*s] %s", length, bar, percent.str);
 }
 
 static void panels(struct screen *out, const struct view *v, const struct snapshot *s, int width) {
@@ -245,8 +248,9 @@ void render(struct screen *out, const struct view *v, const struct snapshot *s) 
 			int smart = smart_rows(NULL, s->smart, w);
 			io_rows(out, v, s, width, v->height - out->count - smart - 2);
 		}
-		smart_rows(out, s->smart, w);
 	}
+	if (v->once || !v->rebuild)
+		smart_rows(out, s->smart, w);
 	if (v->once)
 		return;
 	const char *bold = v->color ? "\033[1m" : "", *end = v->color ? "\033[0m" : "";

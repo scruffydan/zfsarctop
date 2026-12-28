@@ -49,6 +49,7 @@ double monotime(void);
 bool interrupted(void);
 char *command(char *const argv[]);
 const char *sample(struct collector *);
+void sample_optional(struct collector *);
 void render(struct screen *, const struct view *, const struct snapshot *);
 
 #endif

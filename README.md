@@ -88,9 +88,10 @@ press Ctrl-Q to resume. Use Space to pause sampling.
 If a launcher sets standard output to nonblocking mode, a full terminal
 queue can cause the dashboard to exit with a write error.
 
-Each probe has a four-second timeout. If you interrupt a probe, `zatop`
-signals its process group and waits briefly for cleanup. A process stuck
-in kernel I/O may outlive the dashboard.
+Each probe runs under a four-second timeout. A probe stuck in kernel I/O
+can still delay a refresh. If you interrupt a probe, `zatop` signals its
+process group and waits briefly for cleanup. A stuck process may outlive
+the dashboard.
 
 ```sh
 zatop -d 5         # refresh every five seconds
@@ -132,7 +133,9 @@ shows `Capacity unavailable`.
 
 With `-1`, redirected input or output, or `TERM=dumb`, `zatop` prints one
 report with cumulative hit rates. It shows L2ARC byte totals by default.
-Use `-1 -r` to see rebuild counters instead.
+Use `-1 -r` to see rebuild counters instead. Both reports include SMART
+readings when you specify `-n`. On the live dashboard, press **R** to
+return from rebuild counters to I/O and SMART readings.
 
 ### Capacity and activity
 

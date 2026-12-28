@@ -4,9 +4,11 @@
 #include <sys/wait.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 // Collect exited children and report whether any matching child is still alive.
@@ -18,6 +20,64 @@ static bool reap(pid_t target) {
 	return child == 0;
 }
 
+// Short waits let us notice a signal arriving just after interrupted().
+// The timeout utility handles the probe's time limit.
+static int read_output(int fd, FILE *fp) {
+	struct pollfd input = {.fd = fd, .events = POLLIN};
+	while (!interrupted()) {
+		int ready = poll(&input, 1, 100);
+		if (!ready || (ready < 0 && errno == EINTR))
+			continue;
+		if (ready < 0)
+			return errno;
+		char buf[4096];
+		ssize_t n = read(fd, buf, sizeof(buf));
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return n == 0 ? 0 : errno;
+		if (memchr(buf, '\0', n))
+			return EIO;
+		errno = 0;
+		if (fwrite(buf, 1, n, fp) != (size_t)n || ferror(fp))
+			return errno ? errno : EIO;
+	}
+	return EINTR;
+}
+
+static int capture(int fd, pid_t pid, char **text) {
+	size_t size = 0;
+	FILE *fp = open_memstream(text, &size);
+	if (!fp)
+		return errno;
+	int error = read_output(fd, fp);
+	errno = 0;
+	if (fclose(fp) != 0 && !error)
+		error = errno ? errno : EIO;
+	if (error)
+		return error;
+
+	while (!interrupted()) {
+		int status;
+		pid_t result = waitpid(pid, &status, WNOHANG);
+		if (result == pid) {
+			if (!WIFEXITED(status))
+				return EIO;
+			switch (WEXITSTATUS(status)) {
+			case 0: return size ? 0 : EIO;
+			case 124: return ETIMEDOUT;
+			case 126: return EACCES;
+			case 127: return ENOENT;
+			default: return EIO;
+			}
+		}
+		if (result < 0 && errno != EINTR)
+			return errno;
+		usleep(1000);
+	}
+	return EINTR;
+}
+
 // Capture base-system commands without a shell, including for privileged SMART
 // reads. The caller owns the returned buffer. A failed or empty result is NULL.
 char *command(char *const argv[]) {
@@ -26,7 +86,7 @@ char *command(char *const argv[]) {
 		errno = EINTR;
 		return NULL;
 	}
-	// Probes run serially. A child from before suspension may have exited late.
+	// A child from before suspension may have exited late.
 	reap(-1);
 	if (pipe(fds) == -1)
 		return NULL;
@@ -49,53 +109,31 @@ char *command(char *const argv[]) {
 		execve(argv[0], argv, env);
 		_exit(errno == ENOENT ? 127 : 126);
 	}
-	close(fds[1]);
 	if (pid < 0) {
+		int error = errno;
+		close(fds[1]);
 		close(fds[0]);
+		errno = error;
 		return NULL;
 	}
+	close(fds[1]);
 
 	// EACCES means the child already exec'd after setting its group.
 	if (setpgid(pid, pid) == -1 && errno != EACCES && errno != ESRCH)
 		kill(pid, SIGKILL);
 
 	char *text = NULL;
-	size_t size = 0;
-	FILE *fp = fdopen(fds[0], "r");
-	bool ok = fp && !interrupted() && getdelim(&text, &size, '\0', fp) > 0 &&
-	    feof(fp) && !ferror(fp);
-	if (fp)
-		fclose(fp);
-	else
-		close(fds[0]);
-	int status;
-	pid_t result;
-	do {
-		bool cancel = interrupted();
-		if (cancel)
-			kill(-pid, SIGKILL);
-		result = waitpid(pid, &status, cancel ? WNOHANG : 0);
-	} while (result == -1 && errno == EINTR);
-	int code = result > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-	if (ok && code == 0 && !interrupted())
+	int error = capture(fds[0], pid, &text);
+	close(fds[0]);
+	if (!error && !interrupted())
 		return text;
 	free(text);
-	if (interrupted()) {
-		// A child stuck in kernel I/O may not act on SIGKILL immediately.
-		// Only signal a group we still have a child in, then allow 0.5s to exit.
-		for (int i = 0; reap(-pid) && i < 50; i++) {
-			if (!i)
-				kill(-pid, SIGKILL);
-			usleep(10000);
-		}
-		errno = EINTR;
-	} else if (result > 0) {
-		switch (code) {
-		case 124: errno = ETIMEDOUT; break;
-		case 126: errno = EACCES; break;
-		case 127: errno = ENOENT; break;
-		default: errno = EIO; break;
-		}
+	// Only signal a group we still have a child in, then allow 0.5s to exit.
+	for (int i = 0; reap(-pid) && i < 50; i++) {
+		if (!i)
+			kill(-pid, SIGKILL);
+		usleep(10000);
 	}
+	errno = interrupted() ? EINTR : error;
 	return NULL;
 }
