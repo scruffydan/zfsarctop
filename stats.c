@@ -64,7 +64,11 @@ static void cache_capacity(struct collector *c, char *text) {
 		if (!name)
 			continue;
 		if (!indented) {
-			cache = strcmp(name, "cache") == 0;
+			// A pool named "cache" has numeric alloc/free columns.
+			char *alloc = strtok_r(NULL, " \t", &save);
+			char *free_space = strtok_r(NULL, " \t", &save);
+			cache = !strcmp(name, "cache") && alloc && !strcmp(alloc, "-") &&
+			    free_space && !strcmp(free_space, "-");
 			continue;
 		}
 		if (!cache)

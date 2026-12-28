@@ -132,7 +132,9 @@ shows `Capacity unavailable`.
 
 With `-1`, redirected input or output, or `TERM=dumb`, `zatop` prints one
 report with cumulative hit rates. It shows L2ARC byte totals by default.
-Use `-1 -r` to see rebuild counters instead.
+Use `-1 -r` to see rebuild counters instead. Both reports include SMART
+readings when you specify `-n`. On the live dashboard, press **R** to
+return from rebuild counters to I/O and SMART readings.
 
 ### Capacity and activity
 
