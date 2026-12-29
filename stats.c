@@ -134,11 +134,8 @@ static void cache_capacity(struct collector *c, char *text) {
 	if (c->nvme)
 		return;
 	strcpy(s->smart, complete ? "" : "L2ARC device list unavailable");
-	if (!complete || !count) {
-		free(s->devices);
-		s->devices = NULL;
+	if (!complete)
 		count = 0;
-	}
 	if (count != s->ndevices)
 		c->next_smart = 0;
 	s->ndevices = count;

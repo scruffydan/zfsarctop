@@ -106,17 +106,17 @@ static bool read_ata(struct cache_device *d) {
 	return true;
 }
 
-static bool unit(const char *name, const char *prefix) {
+bool device_unit(const char *name, const char *prefix) {
 	size_t n = strlen(prefix);
 	return !strncmp(name, prefix, n) && name[n] && !name[n + strspn(name + n, "0123456789")];
 }
 
 static bool nvme_disk(const char *name) {
-	return unit(name, "nda") || unit(name, "nvd");
+	return device_unit(name, "nda") || device_unit(name, "nvd");
 }
 
 static bool ata_disk(const char *name) {
-	return unit(name, "ada") || unit(name, "da");
+	return device_unit(name, "ada") || device_unit(name, "da");
 }
 
 // In conftxt a provider name is followed by media size, sector size
@@ -168,32 +168,6 @@ static void map_disks(struct snapshot *s, char *text) {
 	}
 }
 
-// Resolve the namespace through the disk, never by matching unit numbers.
-static bool find_controller(struct cache_device *d) {
-	char *raw = command(PROBE("/sbin/nvmecontrol", "nsid", d->disk));
-	if (!raw) {
-		if (errno == EINTR)
-			return false;
-		strcpy(d->smart, errno == ETIMEDOUT ? "NVMe controller probe timed out" :
-		    "NVMe controller unavailable (check permissions)");
-		return true;
-	}
-	// nsid prints the controller and decimal namespace ID separated by a tab.
-	char *id = raw, *name = strsep(&id, "\t");
-	uint64_t nsid;
-	if (id)
-		id[strcspn(id, "\n")] = '\0';
-	if (!strncmp(name, "/dev/", 5))
-		name += 5;
-	if (number(id, &nsid) && nsid && nsid <= UINT32_MAX &&
-	    unit(name, "nvme") && strlen(name) < sizeof(d->controller))
-		strcpy(d->controller, name);
-	else
-		strcpy(d->smart, "NVMe controller unavailable");
-	free(raw);
-	return true;
-}
-
 // Partitions can share a disk and NVMe namespaces can share a controller.
 static bool read_device(struct cache_device *first, struct cache_device *d) {
 	for (struct cache_device *prev = first; prev < d; prev++)
@@ -208,10 +182,29 @@ static bool read_device(struct cache_device *first, struct cache_device *d) {
 		    "Backing disk unknown" : "SMART unsupported");
 		return true;
 	}
-	if (!find_controller(d))
-		return false;
-	if (!*d->controller)
+
+	// Resolve the namespace through the disk, never by matching unit numbers.
+	char *raw = command(PROBE("/sbin/nvmecontrol", "nsid", d->disk));
+	if (!raw) {
+		if (errno == EINTR)
+			return false;
+		strcpy(d->smart, errno == ETIMEDOUT ? "NVMe controller probe timed out" :
+		    "NVMe controller unavailable (check permissions)");
 		return true;
+	}
+	// nsid prints the controller and decimal namespace ID separated by a tab.
+	char *rest = raw, *name = strsep(&rest, "\t"), *id = strsep(&rest, "\n");
+	uint64_t nsid;
+	if (!strncmp(name, "/dev/", 5))
+		name += 5;
+	if (number(id, &nsid) && nsid && nsid <= UINT32_MAX &&
+	    device_unit(name, "nvme") && strlen(name) < sizeof(d->controller))
+		strcpy(d->controller, name);
+	free(raw);
+	if (!*d->controller) {
+		strcpy(d->smart, "NVMe controller unavailable");
+		return true;
+	}
 	for (struct cache_device *prev = first; prev < d; prev++)
 		if (!strcmp(prev->controller, d->controller)) {
 			strcpy(d->smart, prev->smart);

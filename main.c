@@ -306,8 +306,7 @@ int main(int argc, char **argv) {
 			break;
 		}
 		case 'n':
-			if (strncmp(optarg, "nvme", 4) || !optarg[4] ||
-			    optarg[4 + strspn(optarg + 4, "0123456789")])
+			if (!device_unit(optarg, "nvme"))
 				errx(1, "expected a controller name such as nvme0");
 			c.nvme = optarg;
 			break;

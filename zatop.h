@@ -60,6 +60,7 @@ static inline char *command(char *const argv[]) {
 }
 #define PROBE(...) (char *[]){"/usr/bin/timeout", "-s", "KILL", "4", __VA_ARGS__, NULL}
 bool number(const char *, uint64_t *);
+bool device_unit(const char *, const char *);
 bool sample_smart(struct collector *);
 const char *sample(struct collector *);
 void sample_optional(struct collector *);
