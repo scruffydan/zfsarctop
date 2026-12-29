@@ -72,7 +72,8 @@ The dashboard expects blocking terminal output.
 Quitting or suspending can wait for queued output to drain.
 If Ctrl-S pauses output, press Ctrl-Q to resume.
 .Pp
-Each probe runs under a four-second timeout.
+Probes run one at a time with a four-second timeout each.
+Several slow drives can delay refreshes and keyboard input.
 A probe stuck in kernel I/O can still delay a refresh.
 When interrupted,
 .Nm

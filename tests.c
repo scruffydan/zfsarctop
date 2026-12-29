@@ -220,11 +220,13 @@ test_devices(void)
 	CHECK(strstr(s->devices[0].smart, "unknown") && strstr(s->devices[1].smart, "unavailable"));
 	CHECK(strstr(s->devices[2].smart, "unknown"));
 	// A missing label must not match an existing shorter name, or vice versa.
-	table = "cache - -\n  /dev/gpt/fast cache 3 4 0 0 0 0\n  /dev/nda5 1 2 0 0 0 0\n";
+	table = "cache - -\n  /dev/gpt/fast cache 3 4 0 0 0 0\n  /dev/nda5 1 2 0 0 0 0\n"
+	    "  /dev/label/cache 1 2 0 0 0 0\n  /dev/vtbd0 2 3 0 0 0 0\n";
 	c.next_capacity = 0;
-	CHECK(!sample(&c) && s->capacity == 10 && smart_calls == before);
+	CHECK(!sample(&c) && s->capacity == 18 && s->ndevices == 4 && smart_calls == before);
 	CHECK(!strcmp(s->devices[0].name, "gpt/fast cache") && strstr(s->devices[0].smart, "unknown"));
 	CHECK(strstr(s->devices[1].smart, "timed out"));
+	CHECK(strstr(s->devices[2].smart, "unknown") && strstr(s->devices[3].smart, "unsupported"));
 	table = "cache - -\n  /dev/gpt/fast 123 1 2 0 0 0 0\n";
 	c.next_capacity = 0;
 	CHECK(!sample(&c) && s->capacity == 3 && smart_calls == before);
@@ -240,6 +242,9 @@ test_devices(void)
 	table = NULL;
 	c.next_capacity = 0;
 	CHECK(!sample(&c) && !s->ndevices && strstr(s->smart, "unavailable"));
+	v.height = 18;
+	render(&out, &v, s);
+	CHECK(find(&out, "unavailable") && find(&out, "quit"));
 	table = saved;
 	free(s->devices);
 }

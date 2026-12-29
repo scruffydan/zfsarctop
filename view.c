@@ -263,7 +263,8 @@ void render(struct screen *out, const struct view *v, const struct snapshot *s) 
 	row(out, "%s", rule);
 	const struct counter *c = s->stats;
 	int height = clamp(v->height, 0, SCREEN_ROWS);
-	int space = height - out->count - 5;
+	// Leave three rows for I/O and one for keys. The separator is optional.
+	int space = height - out->count - 4;
 	if (v->rebuild) {
 		row(out, "Persistent L2ARC / rebuild counters");
 		row(out, "%s", pair(w, "Restored", size_text(c[RESTORED])).str);
@@ -289,9 +290,7 @@ void render(struct screen *out, const struct view *v, const struct snapshot *s) 
 	if (!v->rebuild)
 		device_rows(out, s, w, space);
 	const char *bold = v->color ? "\033[1m" : "", *end = v->color ? "\033[0m" : "";
-	if (!v->rebuild && !space && s->ndevices)
-		row(out, "Use -1 for L2ARC drive health");
-	else
+	if (out->count < height - 1)
 		row(out, "%s", rule);
 	row(out, "%sSpace%s %s   %sR%s %s   %sQ%s quit", bold, end,
 	    v->paused ? "resume" : "pause", bold, end, v->rebuild ? "I/O" : "rebuild stats", bold, end);

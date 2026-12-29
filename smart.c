@@ -123,13 +123,26 @@ static bool ata_disk(const char *name) {
 
 // In conftxt a provider name is followed by media size, sector size
 // and optional named fields. A numeric word can be part of the label.
-static bool provider_matches(const char *line, const char *name) {
+static bool provider_matches(const char *line, const char *type, const char *name) {
 	size_t n = strlen(name);
 	if (strncmp(line, name, n) || line[n] != ' ')
 		return false;
 	int end = 0;
-	sscanf(line + n, " %*[0-9]%*[ ]%*[0-9] %n", &end);
-	return end && (!line[n + end] || isalpha((unsigned char)line[n + end]));
+	sscanf(line + n, " %*[0-9]%*[ ]%*[0-9]%n", &end);
+	if (!end)
+		return false;
+	const char *tail = line + n + end;
+	if (!*tail)
+		return true;
+	if (*tail != ' ')
+		return false;
+	if (strcmp(type, "LABEL"))
+		return isalpha((unsigned char)tail[1]);
+	// LABEL has a fixed slice index and offset. Match the entire suffix
+	// so numbers within a longer label cannot be mistaken for sizes.
+	end = 0;
+	sscanf(tail, " i %*[0-9] o %*[0-9] %n", &end);
+	return end && !tail[end];
 }
 
 // GEOM lists each disk followed by its descendants. Never pick one of
@@ -148,11 +161,12 @@ static void map_disks(struct snapshot *s, char *text) {
 			root = !strcmp(type, "DISK") ? strtok_r(NULL, " \t", &save) : NULL;
 			if (root && strlen(root) >= sizeof(s->devices->disk))
 				root = NULL;
-			continue;
 		}
 		for (size_t i = 0; i < s->ndevices; i++) {
 			struct cache_device *d = &s->devices[i];
-			if (save && provider_matches(save, d->name))
+			if (!depth && root && !strcmp(root, d->name))
+				strcpy(d->disk, root);
+			else if (depth && save && provider_matches(save, type, d->name))
 				strcpy(d->disk, !root || (*d->disk && strcmp(d->disk, root)) ? "?" : root);
 		}
 	}
