@@ -10,11 +10,12 @@ use. See how much cache ZFS restored after a reboot.
 [Reading the display](#reading-the-display) ·
 [Build from source](#build-from-source)
 
-![zatop showing current and cumulative hit rates for ARC and L2ARC, read and write graphs, and NVMe health](docs/zatop.png)
+![zatop showing free RAM, ARC and L2ARC hit rates, I/O graphs, and health readings for NVMe and SATA cache drives](docs/zatop.png)
 
-In this sample dashboard, ARC served **75%** of lookups in the last two
-seconds and **98.5%** overall. L2ARC served **20%** of its own lookups in
-that interval and **25%** overall.
+In this example, **8.50 GiB** of RAM is free. ARC served **75%** of lookups
+in the last two seconds and **98.5%** overall. L2ARC served **20%** of its
+own lookups in that interval and **25%** overall. Below the graphs,
+`gpt/fast` shows NVMe health and `ada2p1` shows SATA SMART readings.
 
 ## Install on FreeBSD
 
