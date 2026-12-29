@@ -466,7 +466,7 @@ test_display(void)
 	s->reads = (struct graph){{1024 * 1024}, 1};
 	render(&out, &v, s);
 	const char *values[] = {"98.50%", "25.00%", "48.00 MiB", "75.0%", "50.0%",
-	    "1.00 MiB/s", "96.00 GiB", "1.50x", "31.9 C"};
+	    "1.00 MiB/s", "96.00 GiB", "1.50x", "31.9 C", "Free RAM 8.50 GiB"};
 	for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++)
 		CHECK(find(&out, values[i]));
 	const char *line = find(&out, "Write");
@@ -483,7 +483,7 @@ test_display(void)
 		for (int rebuild = 0; rebuild <= 1; rebuild++) {
 			v.rebuild = rebuild;
 			render(&out, &v, s);
-			CHECK(find(&out, "L2-only headers"));
+			CHECK(find(&out, "L2-only headers") && find(&out, "Free RAM 8.50 GiB"));
 			CHECK(find(&out, "Now") && find(&out, "Total  25.00%"));
 			CHECK(rebuild ? find(&out, "40.00 GiB") : find(&out, "31.9 C"));
 			if (v.width >= MAX_WIDTH) {
@@ -506,7 +506,9 @@ test_display(void)
 	CHECK(find(&out, "Space resume   R I/O   Q quit"));
 	s->stats[HITS].value = s->stats[MISSES].value = 0;
 	s->stats[L2_HEADERS].known = false;
+	s->stats[FREE_RAM].known = false;
 	render(&out, &v, s);
+	CHECK(find(&out, "Free RAM -"));
 	const char *rate = find(&out, "Hit rate"), *headers = find(&out, "L2-only headers");
 	CHECK(rate && strstr(rate, "Total       -") && headers && headers[strlen(headers) - 1] == '-');
 	s->stats[MISSES].value = 20;

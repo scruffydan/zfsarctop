@@ -102,7 +102,7 @@ static void panels(struct screen *out, const struct view *v, const struct snapsh
 	bool wide = width >= 76;
 	int w = wide ? (width - 4) / 2 : width;
 	struct text panel[][2] = {
-		{format("ARC / RAM"), format("L2ARC / SSD")},
+		{pair(w, "ARC / RAM", format("Free RAM %s", size_text(c[FREE_RAM]).str)), format("L2ARC / SSD")},
 		{meter(w, c[SIZE], c[TARGET].value), meter(w, c[L2_ASIZE], s->capacity)},
 		{pair(w, "Size", size_text(c[SIZE])), pair(w, "Size", size_text(c[L2_ASIZE]))},
 		{pair(w, "Target", size_text(c[TARGET])),

@@ -8,7 +8,8 @@
 #include <string.h>
 
 static const char *const names[NFIELDS] = {
-	[SIZE] = "size", [TARGET] = "c", [HITS] = "hits", [MISSES] = "misses",
+	[SIZE] = "size", [TARGET] = "c", [FREE_RAM] = "memory_free_bytes",
+	[HITS] = "hits", [MISSES] = "misses",
 	[COMPRESSED] = "compressed_size", [UNCOMPRESSED] = "uncompressed_size",
 	[DEMAND_HITS] = "demand_data_hits", [DEMAND_MISSES] = "demand_data_misses",
 	[L2_SIZE] = "l2_size", [L2_ASIZE] = "l2_asize", [L2_HEADERS] = "l2_hdr_size",

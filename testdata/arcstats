@@ -1,5 +1,6 @@
 kstat.zfs.misc.arcstats.size: 12884901888
 kstat.zfs.misc.arcstats.c: 17179869184
+kstat.zfs.misc.arcstats.memory_free_bytes: 9126805504
 kstat.zfs.misc.arcstats.hits: 98500
 kstat.zfs.misc.arcstats.misses: 1500
 kstat.zfs.misc.arcstats.compressed_size: 10737418240
