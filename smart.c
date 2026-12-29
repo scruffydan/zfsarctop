@@ -7,23 +7,44 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Compare complete decimal fields as text so 128-bit counters keep every digit.
+static const char *decimal(char *value, const char *max) {
+	size_t n = strspn(value, "0123456789"), width = strlen(max);
+	if (!n || value[n + strspn(value + n, " \t\r")] || n > width ||
+	    (n == width && strncmp(value, max, n) > 0))
+		return "-";
+	value[n] = '\0';
+	return value;
+}
+
 static bool read_nvme(const char *controller, char *out, size_t size) {
 	char *raw = command(PROBE("/sbin/nvmecontrol", "logpage", "-p", "2", (char *)controller));
 	if (!raw && errno == EINTR)
 		return false;
-	// Match only top-level fields, ignoring indented critical warning flags.
-	// Percentages are bytes and the media error counter is 128 bits.
-	char temp[32] = "-", wear[4] = "-", spare[4] = "-", errors[40] = "-";
-	char *text = raw, *line;
+	bool timed_out = !raw && errno == ETIMEDOUT;
+	const char *wear = "-", *spare = "-", *errors = "-";
+	char temp[32] = "-", *text = raw, *line;
 	while ((line = strsep(&text, "\n"))) {
-		double celsius;
-		if (sscanf(line, "Temperature: %*f K, %lf C", &celsius) == 1)
-			snprintf(temp, sizeof(temp), "%.1f C", celsius);
-		sscanf(line, "Percentage used: %3[0-9]", wear);
-		sscanf(line, "Available spare: %3[0-9]", spare);
-		sscanf(line, "Media errors: %39s", errors);
+		// Keep leading spaces in keys to exclude indented warning flags.
+		char *key = strsep(&line, ":");
+		if (!line)
+			continue;
+		line += strspn(line, " \t");
+		if (!strcmp(key, "Temperature")) {
+			double celsius;
+			int end = 0;
+			sscanf(line, "%*5[0-9] K, %lf C%n", &celsius, &end);
+			if (end && strchr(", \t\r", line[end]) &&
+			    celsius >= -273.15 && celsius <= UINT16_MAX - 273.15)
+				snprintf(temp, sizeof(temp), "%.1f C", celsius);
+		} else if (!strcmp(key, "Percentage used"))
+			wear = decimal(line, "255");
+		else if (!strcmp(key, "Available spare"))
+			spare = decimal(line, "255");
+		else if (!strcmp(key, "Media errors"))
+			errors = decimal(line, "340282366920938463463374607431768211455");
 	}
-	if (!raw && errno == ETIMEDOUT)
+	if (timed_out)
 		snprintf(out, size, "%s  SMART probe timed out", controller);
 	else if (!strcmp(temp, "-") && *wear == '-' && *errors == '-')
 		snprintf(out, size, "%s  SMART unavailable (check device and permissions)", controller);
@@ -52,17 +73,18 @@ static bool read_ata(struct cache_device *d) {
 			    "SMART unavailable (check permissions)");
 		return true;
 	}
-	char *text = raw, *line, status[7] = "";
+	char *text = raw, *line, status[9] = "";
 	const char *temp = "-", *reallocated = "-";
 	while ((line = strsep(&text, "\n"))) {
-		if (sscanf(line, "SMART overall-health self-assessment test result: %6s", status) == 1)
+		if (sscanf(line, "SMART overall-health self-assessment test result: %8s", status) == 1)
 			continue;
-		char *save, *field = strtok_r(line, " \t\r", &save);
-		char *name = strtok_r(NULL, " \t\r", &save);
+		char *save;
+		strtok_r(line, " \t\r", &save);
+		char *name = strtok_r(NULL, " \t\r", &save), *field = name;
 		for (int i = 2; i < 10 && field; i++)
 			field = strtok_r(NULL, " \t\r", &save);
 		uint64_t value;
-		if (!name || !number(field, &value))
+		if (!number(field, &value))
 			continue;
 		if (!strcmp(name, "Reallocated_Sector_Ct"))
 			reallocated = field;
@@ -71,8 +93,8 @@ static bool read_ata(struct cache_device *d) {
 			temp = field;
 	}
 	// A failing drive can return useful data with a nonzero exit status.
-	const char *health = (code & 8) || !strcmp(status, "FAILED") ? "FAILED" :
-	    !strcmp(status, "PASSED") ? "PASSED" : NULL;
+	bool failed = (code & 8) || !strcmp(status, "FAILED") || !strcmp(status, "FAILED!");
+	const char *health = failed ? "FAILED" : !strcmp(status, "PASSED") ? "PASSED" : NULL;
 	if (!health && *temp == '-' && *reallocated == '-' && !(code & 0xf0))
 		strcpy(d->smart, code ? "SMART unavailable (check device and permissions)" :
 		    "SMART format unsupported");

@@ -151,6 +151,12 @@ test_sample(void)
 	table = saved;
 
 	saved = smart;
+	smart = "Temperature: 305 K, 89.33 F\nPercentage used: 1000\nAvailable spare: 99x\n"
+	    "Media errors: 340282366920938463463374607431768211455\n";
+	CHECK(sample_smart(&c) && !strcmp(s->smart,
+	    "nvme0  -   Wear -   Spare -   Media errors 340282366920938463463374607431768211455"));
+	smart = "Temperature: 305 K, nan C\nMedia errors: 0000000000000000000000000000000000000001\n";
+	CHECK(sample_smart(&c) && strstr(s->smart, "unavailable"));
 	smart = NULL;
 	c.next_smart = 0;
 	CHECK(!sample(&c) && strstr(s->smart, "unavailable"));
@@ -189,6 +195,10 @@ test_devices(void)
 	CHECK(!sample(&c) && smart_calls == before + 2 && ata_calls == 1);
 
 	char *saved_ata = ata;
+	ata = "SMART overall-health self-assessment test result: PASSED_FAIL\n";
+	CHECK(sample_smart(&c) && !strstr(s->devices[1].smart, "PASSED"));
+	ata = "SMART overall-health self-assessment test result: FAILED!\n";
+	CHECK(sample_smart(&c) && strstr(s->devices[1].smart, "FAILED"));
 	ata = "190 Airflow_Temperature_Cel 0x0032 067 067 000 Old_age Always - 33\r\n";
 	ata_code = 8;
 	now += 60;
