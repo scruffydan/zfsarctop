@@ -57,7 +57,10 @@ command_status(char *const argv[], int *code)
 			text = "nvme0\t1\n";
 		else if (!strcmp(argv[6], "nda9"))
 			text = "/dev/nvme4\t2\n";
-		else {
+		else if (!strcmp(argv[6], "nda5")) {
+			errno = ETIMEDOUT;
+			return NULL;
+		} else {
 			CHECK(!strcmp(argv[6], "nda8"));
 			text = "nvme2/other\t1\n";
 		}
@@ -135,14 +138,14 @@ test_sample(void)
 	CHECK(health_calls == 2 && capacity_calls == 3 && smart_calls == 1);
 
 	char *saved = table;
-	table = "cache 10 20\n  disk 10 20\ncache - -\n  a 3 4\n"
-	    "logs\n  b 5 6\nother\ncache - -\n  c 7 8\n";
+	table = "cache 10 20\n  disk 10 20\ncache - -\n  a 3 4 0 0 0 0\n"
+	    "logs\n  b 5 6\nother\ncache - -\n  c 7 8 0 0 0 0\n";
 	c.next_capacity = 0;
 	CHECK(!sample(&c) && s->capacity == 22);
-	table = "cache - -\n  a 3 4\n  b - 6\n";
+	table = "cache - -\n  a 3 4 0 0 0 0\n  b - 6 0 0 0 0\n";
 	c.next_capacity = 0;
 	CHECK(!sample(&c) && !s->capacity);
-	table = "cache - -\n  a 18446744073709551615 1\n";
+	table = "cache - -\n  a 18446744073709551615 1 0 0 0 0\n";
 	c.next_capacity = 0;
 	CHECK(!sample(&c) && !s->capacity);
 	table = saved;
@@ -173,8 +176,8 @@ test_devices(void)
 	char *saved = table;
 	int before = smart_calls;
 	table = "cache 10 20\n  /dev/nda99 10 20\nlogs - -\n  /dev/ada99 2 3\n"
-	    "cache - -\n  /dev/gpt/fast 4 5\n  /dev/ada2p1 1 2\n"
-	    "other 1 2\n  /dev/nda6 1 2\ncache - -\n  /dev/nvd3 3 4\n  nda9p1 0 2\n"
+	    "cache - -\n  /dev/gpt/fast 4 5 0 0 0 0\n  /dev/ada2p1 1 2 0 0 0 0\n"
+	    "other 1 2\n  /dev/nda6 1 2\ncache - -\n  /dev/nvd3 3 4 0 0 0 0\n  nda9p1 0 2 0 0 0 0\n"
 	    "spares - -\n  nda4 0 0\n";
 	CHECK(!sample(&c) && s->ndevices == 4 && s->capacity == 21);
 	CHECK(smart_calls == before + 2 && ata_calls == 1);
@@ -182,13 +185,16 @@ test_devices(void)
 	CHECK(find(&out, "gpt/fast  nvme0") && find(&out, "nvd3  nvme0"));
 	CHECK(find(&out, "nda9p1  nvme4") && find(&out, "Wear 42%"));
 	CHECK(find(&out, "ada2p1  SMART PASSED") && find(&out, "30 C") && find(&out, "Reallocated 2"));
-	CHECK(!find(&out, "nda99") && !find(&out, "ada99") && !find(&out, "nda4"));
 	now += 10;
 	CHECK(!sample(&c) && smart_calls == before + 2 && ata_calls == 1);
 
+	char *saved_ata = ata;
+	ata = "190 Airflow_Temperature_Cel 0x0032 067 067 000 Old_age Always - 33\r\n";
 	ata_code = 8;
 	now += 60;
 	CHECK(!sample(&c) && strstr(s->devices[1].smart, "FAILED"));
+	CHECK(strstr(s->devices[1].smart, "33 C") && !strchr(s->devices[1].smart, '\r'));
+	ata = saved_ata;
 	ata_code = 0;
 	ata_error = ENOENT;
 	c.next_smart = 0;
@@ -205,7 +211,7 @@ test_devices(void)
 	CHECK(c.next_smart > now && strstr(s->devices[1].smart, "PASSED"));
 
 	// An ambiguous provider must never lead to a probe of either disk.
-	table = "cache - -\n  gpt/shared - -\n  nda8 1 2\n  gpt/unknown 3 4\n";
+	table = "cache - -\n  gpt/shared - - 0 0 0 0\n  nda8 1 2 0 0 0 0\n  gpt/unknown 3 4 0 0 0 0\n";
 	c.next_capacity = 0;
 	before = smart_calls;
 	int previous_ata = ata_calls;
@@ -213,6 +219,17 @@ test_devices(void)
 	CHECK(smart_calls == before && ata_calls == previous_ata);
 	CHECK(strstr(s->devices[0].smart, "unknown") && strstr(s->devices[1].smart, "unavailable"));
 	CHECK(strstr(s->devices[2].smart, "unknown"));
+	// A missing label must not match an existing shorter name, or vice versa.
+	table = "cache - -\n  /dev/gpt/fast cache 3 4 0 0 0 0\n  /dev/nda5 1 2 0 0 0 0\n";
+	c.next_capacity = 0;
+	CHECK(!sample(&c) && s->capacity == 10 && smart_calls == before);
+	CHECK(!strcmp(s->devices[0].name, "gpt/fast cache") && strstr(s->devices[0].smart, "unknown"));
+	CHECK(strstr(s->devices[1].smart, "timed out"));
+	table = "cache - -\n  /dev/gpt/fast 123 1 2 0 0 0 0\n";
+	c.next_capacity = 0;
+	CHECK(!sample(&c) && s->capacity == 3 && smart_calls == before);
+	previous_ata++;
+	CHECK(ata_calls == previous_ata && strstr(s->devices[0].smart, "PASSED"));
 	table = "tank 2 3\n  nda1 2 3\n";
 	c.next_capacity = 0;
 	CHECK(!sample(&c) && !s->ndevices && !s->smart[0]);
@@ -239,16 +256,18 @@ test_many_devices(void)
 		strcpy(devices[i].smart, "SMART PASSED   30 C   Reallocated 0");
 	}
 	render(&out, &v, &s);
-	CHECK(out.count <= v.height && find(&out, "more L2ARC") && find(&out, "quit"));
+	CHECK(out.count <= v.height && find(&out, "ada0 ") && find(&out, "Use -1") && find(&out, "quit"));
 	v.height = 18;
 	render(&out, &v, &s);
 	CHECK(out.count <= v.height && find(&out, "Use -1") && find(&out, "quit"));
 	v.once = true;
 	render(&out, &v, &s);
-	CHECK(find(&out, "ada0 ") && out.next_device > 0 && out.next_device < 50);
-	out.count = 0;
-	device_rows(&out, &s, v.width, SCREEN_ROWS, true, out.next_device);
-	CHECK(find(&out, "ada49 ") && out.next_device == 50);
+	char *report = NULL;
+	size_t size = 0;
+	FILE *fp = open_memstream(&report, &size);
+	CHECK(fp && print_report(fp, &out, &s) && !fclose(fp));
+	CHECK(strstr(report, "ada0  SMART PASSED") && strstr(report, "ada49  SMART PASSED"));
+	free(report);
 }
 
 static void

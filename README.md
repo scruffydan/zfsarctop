@@ -88,7 +88,8 @@ press Ctrl-Q to resume. Use Space to pause sampling.
 If a launcher sets standard output to nonblocking mode, a full terminal
 queue can cause the dashboard to exit with a write error.
 
-Each probe runs under a four-second timeout. A probe stuck in kernel I/O
+Probes run one at a time with a four-second timeout each. Several slow
+drives can delay a refresh and keyboard input. A probe stuck in kernel I/O
 can still delay a refresh. If you interrupt a probe, `zatop` signals its
 process group and waits briefly for cleanup. A stuck process may outlive
 the dashboard.
@@ -152,9 +153,9 @@ shows `Capacity unavailable`.
 
 With `-1`, redirected input or output, or `TERM=dumb`, `zatop` prints one
 report with cumulative hit rates. It shows L2ARC byte totals by default.
-Use `-1 -r` to see rebuild counters instead. Both reports include SMART
-readings when you specify `-n`. On the live dashboard, press **R** to
-return from rebuild counters to I/O and SMART readings.
+Use `-1 -r` to see rebuild counters instead. Both reports include all L2ARC
+devices by default. On the live dashboard, press **R** to return from
+rebuild counters to I/O and SMART readings.
 
 ### Capacity and activity
 
@@ -174,8 +175,7 @@ return from rebuild counters to I/O and SMART readings.
   A 104-column terminal shows up to 69 intervals. At 155 columns all 120 fit.
   Narrow windows hide older bars without changing the peak. A dash means
   no rate is available yet.
-- Pool health and cache capacity refresh every ten seconds at most. SMART
-  readings refresh at most once a minute and cover only the selected controller.
+- Pool health and cache capacity refresh every ten seconds at most.
 
 ## Update or uninstall
 

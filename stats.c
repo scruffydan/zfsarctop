@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include "zatop.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,83 +53,96 @@ static const char *parse_arc(char *text, struct counter *stats) {
 	    !stats[MISSES].known ? "missing ARC counter misses" : NULL;
 }
 
-static bool add_device(struct cache_device **devices, size_t *count, const char *name) {
+// Reuse unchanged readings and invalidate them on a membership change.
+static bool cache_device(struct collector *c, size_t i, const char *name) {
+	struct snapshot *s = &c->data;
 	if (!strncmp(name, "/dev/", 5))
 		name += 5;
-	struct cache_device *next = reallocarray(*devices, *count + 1, sizeof(*next));
-	if (!next)
-		return false;
-	*devices = next;
-	struct cache_device *d = &next[(*count)++];
-	*d = (struct cache_device){0};
-	// Never display terminal control characters or match a truncated path.
+	if (!*name || strlen(name) >= sizeof(s->devices->name))
+		name = "(unknown)";
 	for (const unsigned char *p = (const unsigned char *)name; *p; p++)
-		if (*p < 33 || *p > 126) {
-			name = NULL;
+		if (!isprint(*p)) {
+			name = "(unknown)";
 			break;
 		}
-	strcpy(d->name, name && *name && strlen(name) < sizeof(d->name) ? name : "(unknown)");
+	if (i >= s->ndevices) {
+		struct cache_device *next = reallocarray(s->devices, i + 1, sizeof(*next));
+		if (!next)
+			return false;
+		s->devices = next;
+	} else if (!strcmp(s->devices[i].name, name))
+		return true;
+	s->devices[i] = (struct cache_device){0};
+	strcpy(s->devices[i].name, name);
+	c->next_smart = 0;
 	return true;
 }
 
-// Count only indented devices under cache headings across all pools.
+// The six trailing columns of zpool iostat -pvP are fixed. Work backwards
+// so a space in a device name cannot redirect a probe to a shorter name.
+static char *pop_column(char *start, char **end) {
+	char *p = *end;
+	while (p > start && isblank((unsigned char)p[-1]))
+		p--;
+	*p = '\0';
+	while (p > start && !isblank((unsigned char)p[-1]))
+		p--;
+	*end = p;
+	return p;
+}
+
 static void cache_capacity(struct collector *c, char *text) {
 	struct snapshot *s = &c->data;
-	struct cache_device *devices = NULL;
 	size_t count = 0;
-	bool complete = text != NULL, valid = true;
+	bool complete = text != NULL, valid = true, cache = false;
 	uint64_t total = 0;
-	bool cache = false;
 	char *line;
 	while ((line = strsep(&text, "\n"))) {
-		bool indented = *line == ' ' || *line == '\t';
-		char *save, *name = strtok_r(line, " \t", &save);
-		if (!name)
+		if (!*line)
 			continue;
-		if (!indented) {
+		if (!isblank((unsigned char)*line)) {
 			// A pool named "cache" has numeric alloc/free columns.
+			char *save, *name = strtok_r(line, " \t", &save);
 			char *alloc = strtok_r(NULL, " \t", &save);
-			char *free_space = strtok_r(NULL, " \t", &save);
+			char *avail = strtok_r(NULL, " \t", &save);
 			cache = !strcmp(name, "cache") && alloc && !strcmp(alloc, "-") &&
-			    free_space && !strcmp(free_space, "-");
+			    avail && !strcmp(avail, "-");
 			continue;
 		}
 		if (!cache)
 			continue;
+		line += strspn(line, " \t");
+		if (!*line)
+			continue;
+		char *end = line + strlen(line);
+		for (int i = 0; i < 4; i++)
+			pop_column(line, &end);
+		char *avail = pop_column(line, &end);
+		char *alloc = pop_column(line, &end);
+		while (end > line && isblank((unsigned char)end[-1]))
+			end--;
+		*end = '\0';
 		if (!c->nvme && complete)
-			complete = add_device(&devices, &count, name);
-		uint64_t used, avail;
-		if (!number(strtok_r(NULL, " \t", &save), &used) ||
-		    !number(strtok_r(NULL, " \t", &save), &avail) ||
-		    used > UINT64_MAX - avail || total > UINT64_MAX - (used + avail))
+			complete = cache_device(c, count++, line);
+		uint64_t used, free_space;
+		if (!number(alloc, &used) || !number(avail, &free_space) ||
+		    used > UINT64_MAX - free_space || total > UINT64_MAX - (used + free_space))
 			valid = false;
 		else
-			total += used + avail;
+			total += used + free_space;
 	}
 	s->capacity = valid ? total : 0;
 	if (c->nvme)
 		return;
-
-	// Invalidate old readings as soon as membership changes, even between SMART polls.
-	if (!complete) {
-		free(devices);
-		devices = NULL;
+	strcpy(s->smart, complete ? "" : "L2ARC device list unavailable");
+	if (!complete || !count) {
+		free(s->devices);
+		s->devices = NULL;
 		count = 0;
-		strcpy(s->smart, "L2ARC device list unavailable");
-	} else {
-		s->smart[0] = '\0';
 	}
-	bool changed = count != s->ndevices;
-	for (size_t i = 0; !changed && i < count; i++)
-		changed = strcmp(devices[i].name, s->devices[i].name) != 0;
-	if (!changed) {
-		free(devices);
-		return;
-	}
-	free(s->devices);
-	s->devices = devices;
+	if (count != s->ndevices)
+		c->next_smart = 0;
 	s->ndevices = count;
-	c->next_smart = 0;
 }
 
 static void pool_health(struct collector *c, char *text) {

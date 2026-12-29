@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 #include "zatop.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -58,27 +59,27 @@ static void ata_summary(struct cache_device *d, char *text, int code) {
 				health = "FAILED";
 			continue;
 		}
-		char *save, *field = strtok_r(line, " \t", &save);
-		if (!field)
+		char *save, *field = strtok_r(line, " \t\r", &save);
+		char *name = strtok_r(NULL, " \t\r", &save);
+		if (!name)
 			continue;
-		char *name = strtok_r(NULL, " \t", &save);
-		if (!name || (strcmp(name, "Temperature_Celsius") && strcmp(name, "Reallocated_Sector_Ct")))
-			continue;
-		for (int i = 2; i < 10; i++)
-			field = strtok_r(NULL, " \t", &save);
+		for (int i = 2; i < 10 && field; i++)
+			field = strtok_r(NULL, " \t\r", &save);
 		uint64_t value;
 		if (!number(field, &value))
 			continue;
 		if (!strcmp(name, "Reallocated_Sector_Ct"))
 			reallocated = field;
-		else if (value <= 125)
+		else if (value <= 125 && (!strcmp(name, "Temperature_Celsius") ||
+		    (*temp == '-' && !strcmp(name, "Airflow_Temperature_Cel"))))
 			temp = field;
 	}
 	// A failing drive can return useful data with a nonzero exit status.
 	if (code & 8)
 		health = "FAILED";
 	if (!health && !strcmp(temp, "-") && !strcmp(reallocated, "-") && !(code & 0xf0)) {
-		strcpy(d->smart, "SMART unavailable (check device and permissions)");
+		strcpy(d->smart, code ? "SMART unavailable (check device and permissions)" :
+		    "SMART format unsupported");
 		return;
 	}
 	snprintf(d->smart, sizeof(d->smart), "SMART %s%s%s   %s%s   Reallocated %s",
@@ -120,29 +121,39 @@ static bool ata_disk(const char *name) {
 	return unit(name, "ada") || unit(name, "da");
 }
 
-// GEOM lists each disk followed by its descendants, including partitions
-// and labels. A provider reached from different roots has no unique disk.
+// In conftxt a provider name is followed by media size, sector size
+// and optional named fields. A numeric word can be part of the label.
+static bool provider_matches(const char *line, const char *name) {
+	size_t n = strlen(name);
+	if (strncmp(line, name, n) || line[n] != ' ')
+		return false;
+	int end = 0;
+	sscanf(line + n, " %*[0-9]%*[ ]%*[0-9] %n", &end);
+	return end && (!line[n + end] || isalpha((unsigned char)line[n + end]));
+}
+
+// GEOM lists each disk followed by its descendants. Never pick one of
+// several roots for a provider shared by multiple disks.
 static void map_disks(struct snapshot *s, char *text) {
 	char *line, *root = NULL;
 	while ((line = strsep(&text, "\n"))) {
 		char *save, *level = strtok_r(line, " \t", &save);
 		char *type = strtok_r(NULL, " \t", &save);
-		char *name = strtok_r(NULL, " \t", &save);
 		uint64_t depth;
-		if (!name || !number(level, &depth)) {
+		if (!type || !number(level, &depth)) {
 			root = NULL;
 			continue;
 		}
-		if (!depth)
-			root = !strcmp(type, "DISK") && strlen(name) < sizeof(s->devices->disk) ? name : NULL;
+		if (!depth) {
+			root = !strcmp(type, "DISK") ? strtok_r(NULL, " \t", &save) : NULL;
+			if (root && strlen(root) >= sizeof(s->devices->disk))
+				root = NULL;
+			continue;
+		}
 		for (size_t i = 0; i < s->ndevices; i++) {
 			struct cache_device *d = &s->devices[i];
-			if (strcmp(name, d->name))
-				continue;
-			if (!root || (*d->disk && strcmp(d->disk, root)))
-				strcpy(d->disk, "?");
-			else
-				strcpy(d->disk, root);
+			if (save && provider_matches(save, d->name))
+				strcpy(d->disk, !root || (*d->disk && strcmp(d->disk, root)) ? "?" : root);
 		}
 	}
 }
@@ -159,18 +170,25 @@ static bool read_smart(const char *controller, char *out, size_t size) {
 // Resolve the namespace through the disk, never by matching unit numbers.
 static bool find_controller(struct cache_device *d) {
 	char *raw = command(PROBE("/sbin/nvmecontrol", "nsid", d->disk));
-	if (!raw && errno == EINTR)
-		return false;
+	if (!raw) {
+		if (errno == EINTR)
+			return false;
+		strcpy(d->smart, errno == ETIMEDOUT ? "NVMe controller probe timed out" :
+		    "NVMe controller unavailable (check permissions)");
+		return true;
+	}
 	// nsid prints the controller and decimal namespace ID separated by a tab.
 	char *id = raw, *name = strsep(&id, "\t");
 	uint64_t nsid;
 	if (id)
 		id[strcspn(id, "\n")] = '\0';
-	if (name && !strncmp(name, "/dev/", 5))
+	if (!strncmp(name, "/dev/", 5))
 		name += 5;
 	if (number(id, &nsid) && nsid && nsid <= UINT32_MAX &&
 	    unit(name, "nvme") && strlen(name) < sizeof(d->controller))
 		strcpy(d->controller, name);
+	else
+		strcpy(d->smart, "NVMe controller unavailable");
 	free(raw);
 	return true;
 }
@@ -199,12 +217,11 @@ bool sample_smart(struct collector *c) {
 
 	for (size_t i = 0; i < s->ndevices; i++) {
 		struct cache_device *d = &s->devices[i];
-		// Partitions of the same disk share one health reading.
+		// Share a probe across partitions of a disk and namespaces of a controller.
 		size_t j = 0;
 		while (j < i && strcmp(s->devices[j].disk, d->disk))
 			j++;
 		if (j < i) {
-			strcpy(d->controller, s->devices[j].controller);
 			strcpy(d->smart, s->devices[j].smart);
 			continue;
 		}
@@ -220,10 +237,8 @@ bool sample_smart(struct collector *c) {
 		}
 		if (!find_controller(d))
 			return false;
-		if (!*d->controller) {
-			strcpy(d->smart, "NVMe controller unavailable (check permissions)");
+		if (!*d->controller)
 			continue;
-		}
 		j = 0;
 		while (j < i && strcmp(s->devices[j].controller, d->controller))
 			j++;

@@ -106,22 +106,14 @@ static bool display(const struct view *v, const struct snapshot *s) {
 	render(&screen, v, s);
 	if (interrupted())
 		return false;
+	if (v->once)
+		return print_report(stdout, &screen, s);
 	for (int i = 0; i < screen.count; i++) {
 		// A full row leaves the cursor on its last cell. Erase before writing.
 		const char *move = i ? "\r\n" : "\033[H";
 		const char *erase = i == screen.count - 1 ? "\033[J" : "\033[K";
-		const char *line = screen.lines[i];
-		if ((v->once ? puts(line) : printf("%s%s%s", move, erase, line)) < 0)
+		if (printf("%s%s%s", move, erase, screen.lines[i]) < 0)
 			return false;
-	}
-	while (v->once && screen.next_device < s->ndevices) {
-		screen.count = 0;
-		device_rows(&screen, s, v->width, SCREEN_ROWS, true, screen.next_device);
-		if (!screen.count || interrupted())
-			return false;
-		for (int i = 0; i < screen.count; i++)
-			if (puts(screen.lines[i]) < 0)
-				return false;
 	}
 	return fflush(stdout) == 0;
 }

@@ -3,7 +3,7 @@
 #define ZATOP_H
 
 #include <stdbool.h>
-#include <stddef.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <time.h>
 
@@ -50,7 +50,6 @@ struct view {
 struct screen {
 	char lines[SCREEN_ROWS][MAX_WIDTH + 9 * HISTORY + 16];
 	int count;
-	size_t next_device;
 };
 
 double monotime(void);
@@ -64,7 +63,7 @@ bool number(const char *, uint64_t *);
 bool sample_smart(struct collector *);
 const char *sample(struct collector *);
 void sample_optional(struct collector *);
-int device_rows(struct screen *, const struct snapshot *, int, int, bool, size_t);
+bool print_report(FILE *, const struct screen *, const struct snapshot *);
 void render(struct screen *, const struct view *, const struct snapshot *);
 
 #endif
