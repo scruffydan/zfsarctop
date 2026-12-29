@@ -213,8 +213,35 @@ static int smart_rows(struct screen *out, const char *p, int width) {
 	return count + (*p != '\0');
 }
 
+// Reserve space for the I/O graphs and footer. A one-shot report can
+// continue in another screen buffer, even with many cache devices.
+int device_rows(struct screen *out, const struct snapshot *s, int width, int space,
+    bool once, size_t start) {
+	if (space <= 0)
+		return 0;
+	int rows = 0;
+	for (size_t i = start; i < s->ndevices; i++) {
+		const struct cache_device *d = &s->devices[i];
+		char text[sizeof(d->name) + sizeof(d->smart) + 2];
+		snprintf(text, sizeof(text), "%s  %s", d->name, d->smart);
+		int needed = smart_rows(NULL, text, width);
+		if (rows + needed + (!once && i + 1 < s->ndevices) > space) {
+			if (out && !once)
+				row(out, "+%zu more L2ARC devices (use -1)", s->ndevices - i);
+			return rows + !once;
+		}
+		if (out) {
+			smart_rows(out, text, width);
+			out->next_device = i + 1;
+		}
+		rows += needed;
+	}
+	return rows;
+}
+
 void render(struct screen *out, const struct view *v, const struct snapshot *s) {
 	out->count = 0;
+	out->next_device = 0;
 	int w = v->width > SUMMARY_WIDTH ? SUMMARY_WIDTH : v->width;
 	if (w < 40) {
 		row(out, "Widen terminal or use -1");
@@ -232,6 +259,8 @@ void render(struct screen *out, const struct view *v, const struct snapshot *s) 
 	panels(out, v, s, w);
 	row(out, "%s", rule);
 	const struct counter *c = s->stats;
+	int height = clamp(v->height, 0, SCREEN_ROWS);
+	int space = height - out->count - 5;
 	if (v->rebuild) {
 		row(out, "Persistent L2ARC / rebuild counters");
 		row(out, "%s", pair(w, "Restored", size_text(c[RESTORED])).str);
@@ -246,15 +275,21 @@ void render(struct screen *out, const struct view *v, const struct snapshot *s) 
 			row(out, "%s", pair(w, "Write", size_text(c[L2_WRITE])).str);
 		} else {
 			int smart = smart_rows(NULL, s->smart, w);
-			io_rows(out, v, s, width, v->height - out->count - smart - 2);
+			smart += device_rows(NULL, s, w, space, false, 0);
+			io_rows(out, v, s, width, height - out->count - smart - 2);
 		}
 	}
-	if (v->once || !v->rebuild)
+	if (v->once || !v->rebuild) {
 		smart_rows(out, s->smart, w);
+		device_rows(out, s, w, v->once ? SCREEN_ROWS - out->count : space, v->once, 0);
+	}
 	if (v->once)
 		return;
 	const char *bold = v->color ? "\033[1m" : "", *end = v->color ? "\033[0m" : "";
-	row(out, "%s", rule);
+	if (!v->rebuild && !space && s->ndevices)
+		row(out, "Use -1 for L2ARC drive health");
+	else
+		row(out, "%s", rule);
 	row(out, "%sSpace%s %s   %sR%s %s   %sQ%s quit", bold, end,
 	    v->paused ? "resume" : "pause", bold, end, v->rebuild ? "I/O" : "rebuild stats", bold, end);
 	if (out->count > v->height) {

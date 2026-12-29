@@ -1,5 +1,5 @@
 .\" SPDX-License-Identifier: BSD-2-Clause
-.Dd December 28, 2026
+.Dd December 29, 2026
 .Dt ZATOP 1
 .Os
 .Sh NAME
@@ -37,8 +37,8 @@ The default is 2.
 .It Fl h
 Print a usage summary and exit.
 .It Fl n Ar controller
-Show temperature, percentage used, available spare, and media errors
-from the specified NVMe controller, for example
+Override L2ARC device discovery and show SMART data only for the specified
+NVMe controller, for example
 .Cm nvme0 .
 This requires permission to read its SMART log.
 The controller is selected explicitly and may cover devices outside ZFS.
@@ -83,7 +83,24 @@ The ARC bar shows the current size relative to its adaptive target.
 The L2ARC bar shows allocated space relative to combined cache capacity
 across all pools.
 Pool status and capacity are sampled at most once every 10 seconds.
-SMART data is sampled at most once per minute.
+By default, the I/O dashboard and single reports list the cache devices
+of all imported pools.
+Use
+.Fl 1
+to see every device when the dashboard runs out of space.
+Partitions and labels are resolved through GEOM.
+SMART readings refresh once per minute and when the cache list changes.
+.Pp
+NVMe readings use
+.Xr nvmecontrol 8
+and show controller temperature, percentage used, available spare and media errors.
+Devices sharing a controller show the same readings.
+SATA readings use
+.Pa /usr/local/sbin/smartctl
+from the optional
+.Pa sysutils/smartmontools
+package and show SMART status, temperature and reallocated sectors when available.
+Devices with unresolved mappings or unreadable health logs remain listed.
 .Pp
 Each cache's hit rate is its hits divided by its hits plus misses.
 The Now value uses the changes since the previous sample.
@@ -143,5 +160,6 @@ Include the health of a specific controller:
 .Xr systat 1 ,
 .Xr top 1 ,
 .Xr nvmecontrol 8 ,
+.Xr smartctl 8 ,
 .Xr sysctl 8 ,
 .Xr zpool 8

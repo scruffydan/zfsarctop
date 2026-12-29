@@ -53,6 +53,8 @@ main(int argc, char **argv)
 		}
 		fputs("diagnostic", stderr);
 		fputs("probe", stdout);
+		if (!strcmp(argv[1], "unhealthy"))
+			return 8;
 		return !strcmp(argv[1], "timeout") ? 124 : 0;
 	}
 	char *out = command((char *[]){argv[0], "probe", NULL});
@@ -62,7 +64,14 @@ main(int argc, char **argv)
 		return 1;
 	}
 	free(out);
-	out = command((char *[]){argv[0], "timeout", NULL});
+	int code;
+	out = command_status((char *[]){argv[0], "unhealthy", NULL}, &code);
+	if (!out || strcmp(out, "probe") || code != 8)
+		errx(1, "lost SMART failure output or exit status");
+	free(out);
+	if (command((char *[]){argv[0], "unhealthy", NULL}) || errno != EIO)
+		errx(1, "ordinary probe accepted failed command");
+	out = command_status((char *[]){argv[0], "timeout", NULL}, &code);
 	if (out || errno != ETIMEDOUT) {
 		fprintf(stderr, "timed-out probe returned partial data or wrong error\n");
 		free(out);

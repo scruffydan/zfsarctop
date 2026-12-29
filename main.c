@@ -114,6 +114,15 @@ static bool display(const struct view *v, const struct snapshot *s) {
 		if ((v->once ? puts(line) : printf("%s%s%s", move, erase, line)) < 0)
 			return false;
 	}
+	while (v->once && screen.next_device < s->ndevices) {
+		screen.count = 0;
+		device_rows(&screen, s, v->width, SCREEN_ROWS, true, screen.next_device);
+		if (!screen.count || interrupted())
+			return false;
+		for (int i = 0; i < screen.count; i++)
+			if (puts(screen.lines[i]) < 0)
+				return false;
+	}
 	return fflush(stdout) == 0;
 }
 
@@ -259,7 +268,7 @@ static int usage(int status) {
 	fputs("Usage: zatop [-1] [-h] [-r] [-d seconds] [-n controller]\n"
 	    "  -1  print a single plain-text report\n"
 	    "  -d  refresh interval in seconds (1-60, default 2)\n"
-	    "  -n  include SMART for a controller such as nvme0\n"
+	    "  -n  show only this controller (default: detect L2ARC devices)\n"
 	    "  -r  show persistent L2ARC rebuild counters\n"
 	    "Keys: Space pause/resume, R toggle rebuild stats, Q quit\n", status ? stderr : stdout);
 	return status;
@@ -334,6 +343,7 @@ int main(int argc, char **argv) {
 		err(1, "cannot acquire child reaper");
 #endif
 	const char *error = run(&c, &v);
+	free(c.data.devices);
 	if (v.once && quit) {
 		int sig = quit;
 		signal(sig, SIG_DFL);

@@ -18,7 +18,7 @@ static const char *const names[NFIELDS] = {
 	[CKSUM_ERRORS] = "l2_rebuild_cksum_lb_errors"
 };
 
-static bool number(const char *str, uint64_t *out) {
+bool number(const char *str, uint64_t *out) {
 	if (!str || *str < '0' || *str > '9')
 		return false;
 	char *end;
@@ -52,9 +52,31 @@ static const char *parse_arc(char *text, struct counter *stats) {
 	    !stats[MISSES].known ? "missing ARC counter misses" : NULL;
 }
 
+static bool add_device(struct cache_device **devices, size_t *count, const char *name) {
+	if (!strncmp(name, "/dev/", 5))
+		name += 5;
+	struct cache_device *next = reallocarray(*devices, *count + 1, sizeof(*next));
+	if (!next)
+		return false;
+	*devices = next;
+	struct cache_device *d = &next[(*count)++];
+	*d = (struct cache_device){0};
+	// Never display terminal control characters or match a truncated path.
+	for (const unsigned char *p = (const unsigned char *)name; *p; p++)
+		if (*p < 33 || *p > 126) {
+			name = NULL;
+			break;
+		}
+	strcpy(d->name, name && *name && strlen(name) < sizeof(d->name) ? name : "(unknown)");
+	return true;
+}
+
 // Count only indented devices under cache headings across all pools.
 static void cache_capacity(struct collector *c, char *text) {
-	c->data.capacity = 0;
+	struct snapshot *s = &c->data;
+	struct cache_device *devices = NULL;
+	size_t count = 0;
+	bool complete = text != NULL, valid = true;
 	uint64_t total = 0;
 	bool cache = false;
 	char *line;
@@ -73,14 +95,40 @@ static void cache_capacity(struct collector *c, char *text) {
 		}
 		if (!cache)
 			continue;
+		if (!c->nvme && complete)
+			complete = add_device(&devices, &count, name);
 		uint64_t used, avail;
 		if (!number(strtok_r(NULL, " \t", &save), &used) ||
 		    !number(strtok_r(NULL, " \t", &save), &avail) ||
 		    used > UINT64_MAX - avail || total > UINT64_MAX - (used + avail))
-			return;
-		total += used + avail;
+			valid = false;
+		else
+			total += used + avail;
 	}
-	c->data.capacity = total;
+	s->capacity = valid ? total : 0;
+	if (c->nvme)
+		return;
+
+	// Invalidate old readings as soon as membership changes, even between SMART polls.
+	if (!complete) {
+		free(devices);
+		devices = NULL;
+		count = 0;
+		strcpy(s->smart, "L2ARC device list unavailable");
+	} else {
+		s->smart[0] = '\0';
+	}
+	bool changed = count != s->ndevices;
+	for (size_t i = 0; !changed && i < count; i++)
+		changed = strcmp(devices[i].name, s->devices[i].name) != 0;
+	if (!changed) {
+		free(devices);
+		return;
+	}
+	free(s->devices);
+	s->devices = devices;
+	s->ndevices = count;
+	c->next_smart = 0;
 }
 
 static void pool_health(struct collector *c, char *text) {
@@ -102,43 +150,6 @@ static void pool_health(struct collector *c, char *text) {
 		strcpy(s->pools, "Pool status unavailable");
 }
 
-static void smart_summary(struct collector *c, char *text) {
-	struct snapshot *s = &c->data;
-	if (!text && errno == ETIMEDOUT) {
-		snprintf(s->smart, sizeof(s->smart), "%s  SMART probe timed out", c->nvme);
-		return;
-	}
-	char temp[32] = "-";
-	char *wear = NULL, *spare = NULL, *errors = NULL, *line;
-	while ((line = strsep(&text, "\n"))) {
-		// Indented critical warning flags are not measurements.
-		char *key = strsep(&line, ":");
-		if (!line)
-			continue;
-		line += strspn(line, " \t");
-		if (strcmp(key, "Temperature") == 0) {
-			double celsius;
-			if (sscanf(line, "%*f K, %lf C", &celsius) == 1)
-				snprintf(temp, sizeof(temp), "%.1f C", celsius);
-			continue;
-		}
-		line[strcspn(line, " \t\r")] = '\0';
-		if (strcmp(key, "Percentage used") == 0)
-			wear = line;
-		else if (strcmp(key, "Available spare") == 0)
-			spare = line;
-		else if (strcmp(key, "Media errors") == 0)
-			errors = line;
-	}
-	if (!strcmp(temp, "-") && !wear && !errors)
-		snprintf(s->smart, sizeof(s->smart),
-		    "%s  SMART unavailable (check device and permissions)", c->nvme);
-	else
-		snprintf(s->smart, sizeof(s->smart), "%s  %s   Wear %s%s   Spare %s%s   Media errors %s",
-		    c->nvme, temp, wear ? wear : "-", wear ? "%" : "",
-		    spare ? spare : "-", spare ? "%" : "", errors ? errors : "-");
-}
-
 static void rate(struct graph *g, struct counter delta, double seconds) {
 	if (!delta.known) {
 		g->count = 0;
@@ -150,9 +161,6 @@ static void rate(struct graph *g, struct counter delta, double seconds) {
 	}
 	g->points[g->count++] = delta.value / seconds;
 }
-
-// Limit each probe independently, without shell expansion.
-#define PROBE(...) (char *[]){"/usr/bin/timeout", "-s", "KILL", "4", __VA_ARGS__, NULL}
 
 const char *sample(struct collector *c) {
 	struct snapshot *s = &c->data;
@@ -199,19 +207,20 @@ void sample_optional(struct collector *c) {
 		char **argv;
 	} probes[] = {
 		{&c->next_health, 10, pool_health, PROBE("/sbin/zpool", "list", "-H", "-o", "name,health")},
-		{&c->next_capacity, 10, cache_capacity, PROBE("/sbin/zpool", "iostat", "-pv")},
-		{&c->next_smart, 60, smart_summary, c->nvme ?
-		    PROBE("/sbin/nvmecontrol", "logpage", "-p", "2", (char *)c->nvme) : NULL}
+		{&c->next_capacity, 10, cache_capacity, PROBE("/sbin/zpool", "iostat", "-pvP")},
 	};
 	for (size_t i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
 		double now = monotime();
-		if (!probes[i].argv || now < *probes[i].due)
+		if (now < *probes[i].due)
 			continue;
 		char *raw = command(probes[i].argv);
 		if (!raw && errno == EINTR)
-			break;
+			return;
 		probes[i].parse(c, raw);
 		free(raw);
 		*probes[i].due = now + probes[i].interval;
 	}
+	double now = monotime();
+	if (now >= c->next_smart && (c->nvme || c->data.ndevices) && sample_smart(c))
+		c->next_smart = now + 60;
 }

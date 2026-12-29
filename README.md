@@ -2,8 +2,8 @@
 
 `zatop` is a read-only terminal monitor for OpenZFS on FreeBSD. Compare the
 latest and cumulative hit rates for the RAM cache (ARC) and SSD cache (L2ARC)
-side by side. Watch L2ARC reads and writes, check how much RAM its headers
-use, and see how much cache ZFS restored after a reboot.
+side by side. Monitor L2ARC reads, writes, drive health and header memory
+use. See how much cache ZFS restored after a reboot.
 
 [Download for FreeBSD/amd64](https://github.com/scruffydan/zfsarctop/releases/latest) ·
 [Install](#install-on-freebsd) · [Controls](#controls-and-options) ·
@@ -97,7 +97,7 @@ the dashboard.
 zatop -d 5         # refresh every five seconds
 zatop -1           # print a plain-text snapshot
 zatop -1 -r        # print persistent cache rebuild counters
-zatop -n nvme0     # include this controller's SMART readings
+zatop -n nvme0     # show SMART only for this controller
 NO_COLOR=1 zatop   # disable color
 ```
 
@@ -105,11 +105,30 @@ The refresh interval (`-d`) accepts whole seconds from 1 to 60. You can
 group short flags (`-1r`), use two dashes (`--1 --r`), or supply explicit
 values (`-1=true --r=false`). The last value for each option wins.
 
-Use `nvmecontrol devlist` to identify a controller. The optional SMART display
-needs permission to read its health log. If access fails, the dashboard
-continues without those readings. The program never invokes sudo.
-
 ## Reading the display
+
+### L2ARC drive health
+
+By default, `zatop` lists only L2ARC devices across imported pools. It checks
+the cache list every 10 seconds and refreshes SMART readings every minute
+or when the list changes. Use `zatop -1` to see every device if the dashboard
+runs out of space.
+
+- **NVMe** uses FreeBSD's built-in `nvmecontrol` for controller temperature,
+  wear (percentage used), available spare and media errors. Devices on the
+  same controller share these readings.
+- **SATA** uses `/usr/local/sbin/smartctl` for SMART status, temperature and
+  reallocated sectors when the drive reports those attributes. If you see
+  **Install smartmontools for SATA health**, run `pkg install smartmontools`
+  as root. NVMe monitoring needs no extra package.
+
+`zatop` resolves partitions and labels through FreeBSD GEOM. If it cannot
+identify one backing disk or read its health log, the device stays listed
+with a message. Some USB bridges do not pass SMART data through. The program
+never invokes sudo.
+
+To override discovery, use `nvmecontrol devlist` to find the controller and
+run `zatop -n nvme0`. This also works for a controller outside L2ARC.
 
 ### Hit rates
 
@@ -169,8 +188,8 @@ install, remove `/usr/local/bin/zatop` and `/usr/local/share/man/man1/zatop.1`.
 ## Build from source
 
 FreeBSD's base C compiler and `make` are enough to build `zatop`. The
-monitor uses the base system's `sysctl`, `zpool`, `timeout` and optional
-`nvmecontrol` commands.
+monitor uses the base system's `sysctl`, `zpool`, `timeout` and `nvmecontrol`
+commands. Only SATA health readings require `smartmontools`.
 
 Clone the [repository](https://github.com/scruffydan/zfsarctop) with Git
 or download and unpack the source ZIP from GitHub's **Code** menu. Run

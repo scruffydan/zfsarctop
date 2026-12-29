@@ -6,7 +6,7 @@ CFLAGS ?= -Os
 WARN = -Wall -Wextra -Wpedantic -std=gnu11
 BINDIR = $(DESTDIR)$(PREFIX)/bin
 MAN1DIR = $(DESTDIR)$(PREFIX)/share/man/man1
-COMMON = stats.c view.c
+COMMON = stats.c smart.c view.c
 SOURCES = main.c command.c $(COMMON)
 
 .PHONY: all test test-tty install uninstall clean

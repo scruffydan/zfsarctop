@@ -45,7 +45,7 @@ static int read_output(int fd, FILE *fp) {
 	return EINTR;
 }
 
-static int capture(int fd, pid_t pid, char **text) {
+static int capture(int fd, pid_t pid, char **text, int *exit_code) {
 	size_t size = 0;
 	FILE *fp = open_memstream(text, &size);
 	if (!fp)
@@ -63,12 +63,15 @@ static int capture(int fd, pid_t pid, char **text) {
 		if (result == pid) {
 			if (!WIFEXITED(status))
 				return EIO;
-			switch (WEXITSTATUS(status)) {
+			int code = WEXITSTATUS(status);
+			if (exit_code)
+				*exit_code = code;
+			switch (code) {
 			case 0: return size ? 0 : EIO;
 			case 124: return ETIMEDOUT;
 			case 126: return EACCES;
 			case 127: return ENOENT;
-			default: return EIO;
+			default: return exit_code && size ? 0 : EIO;
 			}
 		}
 		if (result < 0 && errno != EINTR)
@@ -78,9 +81,11 @@ static int capture(int fd, pid_t pid, char **text) {
 	return EINTR;
 }
 
-// Capture base-system commands without a shell, including for privileged SMART
+// Capture commands without a shell, including for privileged SMART
 // reads. The caller owns the returned buffer. A failed or empty result is NULL.
-char *command(char *const argv[]) {
+// Callers requesting the exit code interpret nonzero results themselves.
+// The timeout utility's failure codes still discard partial output.
+char *command_status(char *const argv[], int *exit_code) {
 	int fds[2];
 	if (interrupted()) {
 		errno = EINTR;
@@ -123,7 +128,7 @@ char *command(char *const argv[]) {
 		kill(pid, SIGKILL);
 
 	char *text = NULL;
-	int error = capture(fds[0], pid, &text);
+	int error = capture(fds[0], pid, &text, exit_code);
 	close(fds[0]);
 	if (!error && !interrupted())
 		return text;

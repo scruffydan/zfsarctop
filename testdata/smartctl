@@ -1,0 +1,5 @@
+SMART overall-health self-assessment test result: PASSED
+
+ID# ATTRIBUTE_NAME          FLAG     VALUE WORST THRESH TYPE      UPDATED  WHEN_FAILED RAW_VALUE
+  5 Reallocated_Sector_Ct   0x0033   100   100   010    Pre-fail  Always       -       2
+194 Temperature_Celsius     0x0022   070   065   000    Old_age   Always       -       30 (Min/Max 18/35)

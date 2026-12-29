@@ -10,7 +10,8 @@
 	fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); exit(1); \
 } } while (0)
 
-static char *arc, *table, *smart;
+static char *arc, *table, *smart, *geom, *ata;
+static int ata_calls, ata_error, ata_code;
 static int health_calls, capacity_calls, smart_calls;
 static bool cancel_capacity;
 
@@ -36,10 +37,31 @@ fixture(const char *path)
 
 // Supply the same data to the collector without requiring a pool or privileges.
 char *
-command(char *const argv[])
+command_status(char *const argv[], int *code)
 {
 	const char *text;
-	if (!strcmp(argv[5], "kstat.zfs.misc.arcstats")) {
+	if (!strcmp(argv[4], "/usr/local/sbin/smartctl")) {
+		CHECK(code && !strcmp(argv[9], "/dev/ada2"));
+		ata_calls++;
+		if (ata_error) {
+			errno = ata_error;
+			return NULL;
+		}
+		*code = ata_code;
+		text = ata;
+	} else if (!strcmp(argv[5], "-n")) {
+		CHECK(!strcmp(argv[6], "kern.geom.conftxt"));
+		text = geom;
+	} else if (!strcmp(argv[5], "nsid")) {
+		if (!strcmp(argv[6], "nda7") || !strcmp(argv[6], "nvd3"))
+			text = "nvme0\t1\n";
+		else if (!strcmp(argv[6], "nda9"))
+			text = "/dev/nvme4\t2\n";
+		else {
+			CHECK(!strcmp(argv[6], "nda8"));
+			text = "nvme2/other\t1\n";
+		}
+	} else if (!strcmp(argv[5], "kstat.zfs.misc.arcstats")) {
 		now += 1.5;
 		text = arc;
 	} else if (!strcmp(argv[5], "iostat")) {
@@ -53,9 +75,10 @@ command(char *const argv[])
 		health_calls++;
 		text = "tank\tONLINE\nother\tDEGRADED\n";
 	} else {
-		CHECK(!strcmp(argv[5], "logpage") && !strcmp(argv[8], "nvme0"));
+		CHECK(!strcmp(argv[5], "logpage"));
+		CHECK(!strcmp(argv[8], "nvme0") || !strcmp(argv[8], "nvme4"));
 		smart_calls++;
-		text = smart;
+		text = !strcmp(argv[8], "nvme0") ? smart : "Percentage used: 42\n";
 	}
 	if (!text) {
 		errno = EIO;
@@ -94,7 +117,7 @@ test_sample(void)
 	struct snapshot *s = &c.data;
 	CHECK(!sample(&c));
 	CHECK(s->reads.count == 0 && s->writes.count == 0);
-	CHECK(s->capacity == (128ULL << 30));
+	CHECK(s->capacity == (128ULL << 30) && !s->ndevices);
 	CHECK(!strcmp(s->pools, "tank ONLINE   other DEGRADED"));
 	CHECK(!strcmp(s->smart, "nvme0  31.9 C   Wear 2%   Spare 100%   Media errors 0"));
 	CHECK(!sample(&c));
@@ -141,6 +164,94 @@ test_sample(void)
 }
 
 static void
+test_devices(void)
+{
+	struct collector c = {0};
+	struct snapshot *s = &c.data;
+	struct view v = {.width = 80, .height = 24, .delay = 2};
+	struct screen out;
+	char *saved = table;
+	int before = smart_calls;
+	table = "cache 10 20\n  /dev/nda99 10 20\nlogs - -\n  /dev/ada99 2 3\n"
+	    "cache - -\n  /dev/gpt/fast 4 5\n  /dev/ada2p1 1 2\n"
+	    "other 1 2\n  /dev/nda6 1 2\ncache - -\n  /dev/nvd3 3 4\n  nda9p1 0 2\n"
+	    "spares - -\n  nda4 0 0\n";
+	CHECK(!sample(&c) && s->ndevices == 4 && s->capacity == 21);
+	CHECK(smart_calls == before + 2 && ata_calls == 1);
+	render(&out, &v, s);
+	CHECK(find(&out, "gpt/fast  nvme0") && find(&out, "nvd3  nvme0"));
+	CHECK(find(&out, "nda9p1  nvme4") && find(&out, "Wear 42%"));
+	CHECK(find(&out, "ada2p1  SMART PASSED") && find(&out, "30 C") && find(&out, "Reallocated 2"));
+	CHECK(!find(&out, "nda99") && !find(&out, "ada99") && !find(&out, "nda4"));
+	now += 10;
+	CHECK(!sample(&c) && smart_calls == before + 2 && ata_calls == 1);
+
+	ata_code = 8;
+	now += 60;
+	CHECK(!sample(&c) && strstr(s->devices[1].smart, "FAILED"));
+	ata_code = 0;
+	ata_error = ENOENT;
+	c.next_smart = 0;
+	CHECK(!sample(&c) && strstr(s->devices[1].smart, "Install smartmontools"));
+	CHECK(strstr(s->devices[2].smart, "31.9 C"));
+	ata_error = EACCES;
+	c.next_smart = 0;
+	CHECK(!sample(&c) && strstr(s->devices[1].smart, "permissions"));
+	ata_error = EINTR;
+	c.next_smart = 0;
+	CHECK(!sample(&c) && !c.next_smart && strstr(s->devices[1].smart, "permissions"));
+	ata_error = 0;
+	sample_optional(&c);
+	CHECK(c.next_smart > now && strstr(s->devices[1].smart, "PASSED"));
+
+	// An ambiguous provider must never lead to a probe of either disk.
+	table = "cache - -\n  gpt/shared - -\n  nda8 1 2\n  gpt/unknown 3 4\n";
+	c.next_capacity = 0;
+	before = smart_calls;
+	int previous_ata = ata_calls;
+	CHECK(!sample(&c) && !s->capacity && s->ndevices == 3);
+	CHECK(smart_calls == before && ata_calls == previous_ata);
+	CHECK(strstr(s->devices[0].smart, "unknown") && strstr(s->devices[1].smart, "unavailable"));
+	CHECK(strstr(s->devices[2].smart, "unknown"));
+	table = "tank 2 3\n  nda1 2 3\n";
+	c.next_capacity = 0;
+	CHECK(!sample(&c) && !s->ndevices && !s->smart[0]);
+	CHECK(smart_calls == before && ata_calls == previous_ata);
+	table = saved;
+	c.next_capacity = 0;
+	CHECK(!sample(&c) && s->ndevices == 1 && smart_calls == before + 1);
+	table = NULL;
+	c.next_capacity = 0;
+	CHECK(!sample(&c) && !s->ndevices && strstr(s->smart, "unavailable"));
+	table = saved;
+	free(s->devices);
+}
+
+static void
+test_many_devices(void)
+{
+	struct cache_device devices[50] = {0};
+	struct snapshot s = {.devices = devices, .ndevices = 50};
+	struct view v = {.width = 80, .height = 24, .delay = 2};
+	struct screen out;
+	for (int i = 0; i < 50; i++) {
+		snprintf(devices[i].name, sizeof(devices[i].name), "ada%d", i);
+		strcpy(devices[i].smart, "SMART PASSED   30 C   Reallocated 0");
+	}
+	render(&out, &v, &s);
+	CHECK(out.count <= v.height && find(&out, "more L2ARC") && find(&out, "quit"));
+	v.height = 18;
+	render(&out, &v, &s);
+	CHECK(out.count <= v.height && find(&out, "Use -1") && find(&out, "quit"));
+	v.once = true;
+	render(&out, &v, &s);
+	CHECK(find(&out, "ada0 ") && out.next_device > 0 && out.next_device < 50);
+	out.count = 0;
+	device_rows(&out, &s, v.width, SCREEN_ROWS, true, out.next_device);
+	CHECK(find(&out, "ada49 ") && out.next_device == 50);
+}
+
+static void
 test_rates(void)
 {
 	struct collector c = {0};
@@ -158,6 +269,7 @@ test_rates(void)
 	CHECK(!sample(&c) && s->reads.count);
 	c.previous = 0;
 	CHECK(!sample(&c) && !s->reads.count && !s->writes.count);
+	free(s->devices);
 }
 
 static void
@@ -202,6 +314,7 @@ test_hit_rates(void)
 	CHECK(!sample(&c));
 	render(&out, &v, s);
 	CHECK(find(&out, "Now       -  Total  98.50%"));
+	free(s->devices);
 }
 
 static void
@@ -384,7 +497,11 @@ main(void)
 	arc = fixture("testdata/arcstats");
 	table = fixture("testdata/iostat");
 	smart = fixture("testdata/smart");
+	geom = fixture("testdata/geom");
+	ata = fixture("testdata/smartctl");
 	test_sample();
+	test_devices();
+	test_many_devices();
 	test_rates();
 	test_hit_rates();
 	test_graphs();
@@ -392,6 +509,8 @@ main(void)
 	free(arc);
 	free(table);
 	free(smart);
+	free(geom);
+	free(ata);
 	puts("zatop tests passed");
 	return 0;
 }

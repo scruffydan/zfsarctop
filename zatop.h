@@ -3,6 +3,7 @@
 #define ZATOP_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <time.h>
 
@@ -13,16 +14,22 @@ enum field {
 	NFIELDS
 };
 
-enum { SUMMARY_WIDTH = 104, HISTORY = 120, GRAPH_LABEL = 7, RATE_WIDTH = 14,
+enum { SCREEN_ROWS = 40, SUMMARY_WIDTH = 104, HISTORY = 120, GRAPH_LABEL = 7, RATE_WIDTH = 14,
     MAX_WIDTH = GRAPH_LABEL + 2 * HISTORY + 2 * RATE_WIDTH };
 struct counter { uint64_t value; bool known; };
 struct graph { double points[HISTORY]; int count; };
+
+struct cache_device {
+	char name[256], disk[32], controller[32], smart[256];
+};
 
 struct snapshot {
 	struct counter stats[NFIELDS], interval[NFIELDS];
 	struct graph reads, writes;
 	uint64_t capacity;
 	char pools[SUMMARY_WIDTH + 2], smart[256];
+	struct cache_device *devices;
+	size_t ndevices;
 	time_t at;
 };
 
@@ -41,15 +48,23 @@ struct view {
 // Each sample can add four UTF-8 bytes beyond its two columns and a
 // five-byte intensity change. Leave space for the row color and reset.
 struct screen {
-	char lines[40][MAX_WIDTH + 9 * HISTORY + 16];
+	char lines[SCREEN_ROWS][MAX_WIDTH + 9 * HISTORY + 16];
 	int count;
+	size_t next_device;
 };
 
 double monotime(void);
 bool interrupted(void);
-char *command(char *const argv[]);
+char *command_status(char *const argv[], int *);
+static inline char *command(char *const argv[]) {
+	return command_status(argv, NULL);
+}
+#define PROBE(...) (char *[]){"/usr/bin/timeout", "-s", "KILL", "4", __VA_ARGS__, NULL}
+bool number(const char *, uint64_t *);
+bool sample_smart(struct collector *);
 const char *sample(struct collector *);
 void sample_optional(struct collector *);
+int device_rows(struct screen *, const struct snapshot *, int, int, bool, size_t);
 void render(struct screen *, const struct view *, const struct snapshot *);
 
 #endif
