@@ -244,7 +244,7 @@ test_devices(void)
 	CHECK(!sample(&c) && !s->ndevices && strstr(s->smart, "unavailable"));
 	v.height = 18;
 	render(&out, &v, s);
-	CHECK(find(&out, "unavailable") && find(&out, "quit"));
+	CHECK(find(&out, s->smart) && find(&out, "quit"));
 	table = saved;
 	free(s->devices);
 }
@@ -265,6 +265,9 @@ test_many_devices(void)
 	v.height = 18;
 	render(&out, &v, &s);
 	CHECK(out.count <= v.height && find(&out, "Use -1") && find(&out, "quit"));
+	v.height = 17;
+	render(&out, &v, &s);
+	CHECK(find(&out, "Resize terminal or use -1"));
 	v.once = true;
 	render(&out, &v, &s);
 	char *report = NULL;

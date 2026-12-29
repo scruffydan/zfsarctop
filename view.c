@@ -226,7 +226,7 @@ bool print_report(FILE *fp, const struct screen *out, const struct snapshot *s) 
 
 static int device_rows(struct screen *out, const struct snapshot *s, int width, int space) {
 	int rows = 0;
-	for (size_t i = 0; i < s->ndevices && space > 0; i++) {
+	for (size_t i = 0; i < s->ndevices; i++) {
 		const struct cache_device *d = &s->devices[i];
 		char text[sizeof(d->name) + sizeof(d->smart) + 2];
 		snprintf(text, sizeof(text), "%s  %s", d->name, d->smart);
