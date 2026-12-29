@@ -159,8 +159,8 @@ rebuild counters to I/O and SMART readings.
 
 ### Capacity and activity
 
-- **Free RAM** in the ARC heading shows unused physical memory across the
-  system. It excludes memory currently held by ARC.
+- **Free RAM** in the ARC heading uses the same free-page count as **Free**
+  in FreeBSD `top`. It excludes inactive pages and memory held by ARC.
 - The ARC bar compares size with the adaptive RAM target. The L2ARC bar uses
   allocated bytes and combined cache device capacity across imported pools.
   L2-only header memory excludes headers shared with ARC.

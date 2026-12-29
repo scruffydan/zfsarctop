@@ -466,13 +466,14 @@ test_display(void)
 	s->reads = (struct graph){{1024 * 1024}, 1};
 	render(&out, &v, s);
 	const char *values[] = {"98.50%", "25.00%", "48.00 MiB", "75.0%", "50.0%",
-	    "1.00 MiB/s", "96.00 GiB", "1.50x", "31.9 C", "Free RAM 8.50 GiB"};
+	    "1.00 MiB/s", "96.00 GiB", "1.50x", "31.9 C"};
 	for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++)
 		CHECK(find(&out, values[i]));
 	const char *line = find(&out, "Write");
 	CHECK(line && strchr(line, '-') && !strstr(line, "0 B/s"));
 	v.once = true;
 	render(&out, &v, s);
+	CHECK(find(&out, "Free RAM 8.50 GiB"));
 	CHECK(!find(&out, "\033") && !find(&out, "/s") && find(&out, "4.00 KiB"));
 	CHECK(!find(&out, "Now") && find(&out, "98.50%") && find(&out, "25.00%"));
 	v.rebuild = true;

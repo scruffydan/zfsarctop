@@ -80,8 +80,11 @@ When interrupted,
 signals the probe's process group and waits briefly for cleanup.
 A stuck process may outlive the dashboard.
 .Sh DISPLAY
-Free RAM in the ARC heading shows unused physical memory across the system.
-It excludes memory currently held by ARC.
+Free RAM in the ARC heading uses the same free-page count as
+.Dq Free
+in
+.Xr top 1 .
+It excludes inactive pages and memory held by ARC.
 The ARC bar shows the current size relative to its adaptive target.
 The L2ARC bar shows allocated space relative to combined cache capacity
 across all pools.
