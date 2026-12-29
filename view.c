@@ -194,23 +194,22 @@ static void io_rows(struct screen *out, const struct view *v, const struct snaps
 	graph(out, &s->writes, "Write", bars, step, padding, height, v->color ? "\033[33m" : "");
 }
 
-static int smart_rows(struct screen *out, const char *p, int width) {
+// Wrap once so the graph can use the space left over by drive health.
+static int wrap(struct text *rows, int limit, const char *p, int width) {
 	int count = 0;
-	while ((int)strlen(p) > width) {
-		int n = width;
-		while (n && p[n] != ' ')
+	while (*p) {
+		if (count >= limit)
+			return -1;
+		int n = clamp(strlen(p), 0, width);
+		while (n && p[n] && p[n] != ' ')
 			n--;
 		if (!n)
 			n = width;
-		if (out)
-			row(out, "%.*s", n, p);
-		count++;
+		rows[count++] = format("%.*s", n, p);
 		p += n;
 		p += strspn(p, " ");
 	}
-	if (*p && out)
-		row(out, "%s", p);
-	return count + (*p != '\0');
+	return count;
 }
 
 // The text report has no terminal height limit.
@@ -224,23 +223,22 @@ bool print_report(FILE *fp, const struct screen *out, const struct snapshot *s) 
 	return fflush(fp) == 0;
 }
 
-static int device_rows(struct screen *out, const struct snapshot *s, int width, int space) {
-	int rows = 0;
+static int device_rows(struct text *rows, const struct snapshot *s, int width, int space) {
+	int count = 0;
 	for (size_t i = 0; i < s->ndevices; i++) {
 		const struct cache_device *d = &s->devices[i];
 		char text[sizeof(d->name) + sizeof(d->smart) + 2];
 		snprintf(text, sizeof(text), "%s  %s", d->name, d->smart);
-		int needed = smart_rows(NULL, text, width);
-		if (rows + needed + (i + 1 < s->ndevices) > space) {
-			if (out)
-				row(out, "Use -1 for all L2ARC drive health");
-			return rows + 1;
+		// Reserve one row for the hint while there are more drives.
+		int limit = space - count - (i + 1 < s->ndevices);
+		int n = wrap(rows + count, limit, text, width);
+		if (n < 0) {
+			rows[count] = format("Use -1 for all L2ARC drive health");
+			return count + 1;
 		}
-		if (out)
-			smart_rows(out, text, width);
-		rows += needed;
+		count += n;
 	}
-	return rows;
+	return count;
 }
 
 void render(struct screen *out, const struct view *v, const struct snapshot *s) {
@@ -272,23 +270,22 @@ void render(struct screen *out, const struct view *v, const struct snapshot *s) 
 		row(out, "%s", pair(w, "Low memory aborts", count(c[LOWMEM])).str);
 		row(out, "%s", pair(w, "I/O errors", count(c[IO_ERRORS])).str);
 		row(out, "%s", pair(w, "Log checksum errors", count(c[CKSUM_ERRORS])).str);
-	} else {
-		if (v->once) {
-			row(out, "L2ARC I/O totals");
-			row(out, "%s", pair(w, "Read", size_text(c[L2_READ])).str);
-			row(out, "%s", pair(w, "Write", size_text(c[L2_WRITE])).str);
-		} else {
-			int smart = smart_rows(NULL, s->smart, w);
-			smart += device_rows(NULL, s, w, space);
-			io_rows(out, v, s, width, height - out->count - smart - 2);
-		}
+	} else if (v->once) {
+		row(out, "L2ARC I/O totals");
+		row(out, "%s", pair(w, "Read", size_text(c[L2_READ])).str);
+		row(out, "%s", pair(w, "Write", size_text(c[L2_WRITE])).str);
 	}
-	if (v->once || !v->rebuild)
-		smart_rows(out, s->smart, w);
+	if (v->once || !v->rebuild) {
+		struct text health[SCREEN_ROWS];
+		int n = v->once || !s->ndevices ? wrap(health, SCREEN_ROWS, s->smart, w) :
+		    device_rows(health, s, w, space);
+		if (!v->once)
+			io_rows(out, v, s, width, space + 2 - n);
+		for (int i = 0; i < n; i++)
+			row(out, "%s", health[i].str);
+	}
 	if (v->once)
 		return;
-	if (!v->rebuild)
-		device_rows(out, s, w, space);
 	const char *bold = v->color ? "\033[1m" : "", *end = v->color ? "\033[0m" : "";
 	if (out->count < height - 1)
 		row(out, "%s", rule);

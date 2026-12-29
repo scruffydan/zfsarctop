@@ -102,11 +102,9 @@ static void cache_capacity(struct collector *c, char *text) {
 			continue;
 		if (!isblank((unsigned char)*line)) {
 			// A pool named "cache" has numeric alloc/free columns.
-			char *save, *name = strtok_r(line, " \t", &save);
-			char *alloc = strtok_r(NULL, " \t", &save);
-			char *avail = strtok_r(NULL, " \t", &save);
-			cache = !strcmp(name, "cache") && alloc && !strcmp(alloc, "-") &&
-			    avail && !strcmp(avail, "-");
+			int end = 0;
+			sscanf(line, "cache%*[ \t]-%*[ \t]-%n", &end);
+			cache = end && (!line[end] || isblank((unsigned char)line[end]));
 			continue;
 		}
 		if (!cache)
@@ -212,28 +210,26 @@ const char *sample(struct collector *c) {
 	return NULL;
 }
 
+// Interrupted probes keep their last reading and stay due for retry.
+static bool sample_pool(struct collector *c, double *due,
+    void (*parse)(struct collector *, char *), char **argv) {
+	double now = monotime();
+	if (now < *due)
+		return true;
+	char *raw = command(argv);
+	if (!raw && errno == EINTR)
+		return false;
+	parse(c, raw);
+	free(raw);
+	*due = now + 10;
+	return true;
+}
+
 void sample_optional(struct collector *c) {
-	// Interrupted probes keep their last reading and stay due for retry.
-	const struct {
-		double *due;
-		int interval;
-		void (*parse)(struct collector *, char *);
-		char **argv;
-	} probes[] = {
-		{&c->next_health, 10, pool_health, PROBE("/sbin/zpool", "list", "-H", "-o", "name,health")},
-		{&c->next_capacity, 10, cache_capacity, PROBE("/sbin/zpool", "iostat", "-pvP")},
-	};
-	for (size_t i = 0; i < sizeof(probes) / sizeof(probes[0]); i++) {
-		double now = monotime();
-		if (now < *probes[i].due)
-			continue;
-		char *raw = command(probes[i].argv);
-		if (!raw && errno == EINTR)
-			return;
-		probes[i].parse(c, raw);
-		free(raw);
-		*probes[i].due = now + probes[i].interval;
-	}
+	if (!sample_pool(c, &c->next_health, pool_health,
+	    PROBE("/sbin/zpool", "list", "-H", "-o", "name,health")) ||
+	    !sample_pool(c, &c->next_capacity, cache_capacity, PROBE("/sbin/zpool", "iostat", "-pvP")))
+		return;
 	double now = monotime();
 	if (now >= c->next_smart && (c->nvme || c->data.ndevices) && sample_smart(c))
 		c->next_smart = now + 60;

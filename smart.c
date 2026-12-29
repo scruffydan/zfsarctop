@@ -7,86 +7,35 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void smart_summary(char *out, size_t size, const char *controller, char *text) {
-	if (!text && errno == ETIMEDOUT) {
-		snprintf(out, size, "%s  SMART probe timed out", controller);
-		return;
-	}
-	char temp[32] = "-";
-	char *wear = NULL, *spare = NULL, *errors = NULL, *line;
+static bool read_nvme(const char *controller, char *out, size_t size) {
+	char *raw = command(PROBE("/sbin/nvmecontrol", "logpage", "-p", "2", (char *)controller));
+	if (!raw && errno == EINTR)
+		return false;
+	// Match only top-level fields, ignoring indented critical warning flags.
+	// Percentages are bytes and the media error counter is 128 bits.
+	char temp[32] = "-", wear[4] = "-", spare[4] = "-", errors[40] = "-";
+	char *text = raw, *line;
 	while ((line = strsep(&text, "\n"))) {
-		// Indented critical warning flags are not measurements.
-		char *key = strsep(&line, ":");
-		if (!line)
-			continue;
-		line += strspn(line, " \t");
-		if (strcmp(key, "Temperature") == 0) {
-			double celsius;
-			if (sscanf(line, "%*f K, %lf C", &celsius) == 1)
-				snprintf(temp, sizeof(temp), "%.1f C", celsius);
-			continue;
-		}
-		line[strcspn(line, " \t\r")] = '\0';
-		if (strcmp(key, "Percentage used") == 0)
-			wear = line;
-		else if (strcmp(key, "Available spare") == 0)
-			spare = line;
-		else if (strcmp(key, "Media errors") == 0)
-			errors = line;
+		double celsius;
+		if (sscanf(line, "Temperature: %*f K, %lf C", &celsius) == 1)
+			snprintf(temp, sizeof(temp), "%.1f C", celsius);
+		sscanf(line, "Percentage used: %3[0-9]", wear);
+		sscanf(line, "Available spare: %3[0-9]", spare);
+		sscanf(line, "Media errors: %39s", errors);
 	}
-	if (!strcmp(temp, "-") && !wear && !errors)
-		snprintf(out, size,
-		    "%s  SMART unavailable (check device and permissions)", controller);
+	if (!raw && errno == ETIMEDOUT)
+		snprintf(out, size, "%s  SMART probe timed out", controller);
+	else if (!strcmp(temp, "-") && *wear == '-' && *errors == '-')
+		snprintf(out, size, "%s  SMART unavailable (check device and permissions)", controller);
 	else
 		snprintf(out, size, "%s  %s   Wear %s%s   Spare %s%s   Media errors %s",
-		    controller, temp, wear ? wear : "-", wear ? "%" : "",
-		    spare ? spare : "-", spare ? "%" : "", errors ? errors : "-");
+		    controller, temp, wear, *wear == '-' ? "" : "%", spare, *spare == '-' ? "" : "%", errors);
+	free(raw);
+	return true;
 }
 
 // Request the traditional table so RAW_VALUE follows the same nine columns.
 // ATA attributes are vendor-specific. Only use recognized names and values.
-static void ata_summary(struct cache_device *d, char *text, int code) {
-	const char *health = NULL, *temp = "-", *reallocated = "-";
-	char *line;
-	while ((line = strsep(&text, "\n"))) {
-		const char prefix[] = "SMART overall-health self-assessment test result:";
-		if (!strncmp(line, prefix, sizeof(prefix) - 1)) {
-			line += sizeof(prefix) - 1;
-			line += strspn(line, " \t");
-			if (!strncmp(line, "PASSED", 6))
-				health = "PASSED";
-			else if (!strncmp(line, "FAILED", 6))
-				health = "FAILED";
-			continue;
-		}
-		char *save, *field = strtok_r(line, " \t\r", &save);
-		char *name = strtok_r(NULL, " \t\r", &save);
-		if (!name)
-			continue;
-		for (int i = 2; i < 10 && field; i++)
-			field = strtok_r(NULL, " \t\r", &save);
-		uint64_t value;
-		if (!number(field, &value))
-			continue;
-		if (!strcmp(name, "Reallocated_Sector_Ct"))
-			reallocated = field;
-		else if (value <= 125 && (!strcmp(name, "Temperature_Celsius") ||
-		    (*temp == '-' && !strcmp(name, "Airflow_Temperature_Cel"))))
-			temp = field;
-	}
-	// A failing drive can return useful data with a nonzero exit status.
-	if (code & 8)
-		health = "FAILED";
-	if (!health && !strcmp(temp, "-") && !strcmp(reallocated, "-") && !(code & 0xf0)) {
-		strcpy(d->smart, code ? "SMART unavailable (check device and permissions)" :
-		    "SMART format unsupported");
-		return;
-	}
-	snprintf(d->smart, sizeof(d->smart), "SMART %s%s%s   %s%s   Reallocated %s",
-	    health ? health : "unknown", code & 0xf0 ? " (warning)" : "",
-	    code & 7 ? " (incomplete)" : "", temp, *temp == '-' ? "" : " C", reallocated);
-}
-
 static bool read_ata(struct cache_device *d) {
 	char path[sizeof(d->disk) + 5];
 	snprintf(path, sizeof(path), "/dev/%s", d->disk);
@@ -103,7 +52,34 @@ static bool read_ata(struct cache_device *d) {
 			    "SMART unavailable (check permissions)");
 		return true;
 	}
-	ata_summary(d, raw, code);
+	char *text = raw, *line, status[7] = "";
+	const char *temp = "-", *reallocated = "-";
+	while ((line = strsep(&text, "\n"))) {
+		if (sscanf(line, "SMART overall-health self-assessment test result: %6s", status) == 1)
+			continue;
+		char *save, *field = strtok_r(line, " \t\r", &save);
+		char *name = strtok_r(NULL, " \t\r", &save);
+		for (int i = 2; i < 10 && field; i++)
+			field = strtok_r(NULL, " \t\r", &save);
+		uint64_t value;
+		if (!name || !number(field, &value))
+			continue;
+		if (!strcmp(name, "Reallocated_Sector_Ct"))
+			reallocated = field;
+		else if (value <= 125 && (!strcmp(name, "Temperature_Celsius") ||
+		    (*temp == '-' && !strcmp(name, "Airflow_Temperature_Cel"))))
+			temp = field;
+	}
+	// A failing drive can return useful data with a nonzero exit status.
+	const char *health = (code & 8) || !strcmp(status, "FAILED") ? "FAILED" :
+	    !strcmp(status, "PASSED") ? "PASSED" : NULL;
+	if (!health && *temp == '-' && *reallocated == '-' && !(code & 0xf0))
+		strcpy(d->smart, code ? "SMART unavailable (check device and permissions)" :
+		    "SMART format unsupported");
+	else
+		snprintf(d->smart, sizeof(d->smart), "SMART %s%s%s   %s%s   Reallocated %s",
+		    health ? health : "unknown", code & 0xf0 ? " (warning)" : "",
+		    code & 7 ? " (incomplete)" : "", temp, *temp == '-' ? "" : " C", reallocated);
 	free(raw);
 	return true;
 }
@@ -132,10 +108,8 @@ static bool provider_matches(const char *line, const char *type, const char *nam
 	if (!end)
 		return false;
 	const char *tail = line + n + end;
-	if (!*tail)
-		return true;
 	if (*tail != ' ')
-		return false;
+		return !*tail;
 	if (strcmp(type, "LABEL"))
 		return isalpha((unsigned char)tail[1]);
 	// LABEL has a fixed slice index and offset. Match the entire suffix
@@ -172,15 +146,6 @@ static void map_disks(struct snapshot *s, char *text) {
 	}
 }
 
-static bool read_smart(const char *controller, char *out, size_t size) {
-	char *raw = command(PROBE("/sbin/nvmecontrol", "logpage", "-p", "2", (char *)controller));
-	if (!raw && errno == EINTR)
-		return false;
-	smart_summary(out, size, controller, raw);
-	free(raw);
-	return true;
-}
-
 // Resolve the namespace through the disk, never by matching unit numbers.
 static bool find_controller(struct cache_device *d) {
 	char *raw = command(PROBE("/sbin/nvmecontrol", "nsid", d->disk));
@@ -207,10 +172,36 @@ static bool find_controller(struct cache_device *d) {
 	return true;
 }
 
+// Partitions can share a disk and NVMe namespaces can share a controller.
+static bool read_device(struct cache_device *first, struct cache_device *d) {
+	for (struct cache_device *prev = first; prev < d; prev++)
+		if (!strcmp(prev->disk, d->disk)) {
+			strcpy(d->smart, prev->smart);
+			return true;
+		}
+	if (ata_disk(d->disk))
+		return read_ata(d);
+	if (!nvme_disk(d->disk)) {
+		strcpy(d->smart, !*d->disk || !strcmp(d->disk, "?") ?
+		    "Backing disk unknown" : "SMART unsupported");
+		return true;
+	}
+	if (!find_controller(d))
+		return false;
+	if (!*d->controller)
+		return true;
+	for (struct cache_device *prev = first; prev < d; prev++)
+		if (!strcmp(prev->controller, d->controller)) {
+			strcpy(d->smart, prev->smart);
+			return true;
+		}
+	return read_nvme(d->controller, d->smart, sizeof(d->smart));
+}
+
 bool sample_smart(struct collector *c) {
 	struct snapshot *s = &c->data;
 	if (c->nvme)
-		return read_smart(c->nvme, s->smart, sizeof(s->smart));
+		return read_nvme(c->nvme, s->smart, sizeof(s->smart));
 
 	bool need_geom = false;
 	for (size_t i = 0; i < s->ndevices; i++) {
@@ -229,37 +220,8 @@ bool sample_smart(struct collector *c) {
 		free(raw);
 	}
 
-	for (size_t i = 0; i < s->ndevices; i++) {
-		struct cache_device *d = &s->devices[i];
-		// Share a probe across partitions of a disk and namespaces of a controller.
-		size_t j = 0;
-		while (j < i && strcmp(s->devices[j].disk, d->disk))
-			j++;
-		if (j < i) {
-			strcpy(d->smart, s->devices[j].smart);
-			continue;
-		}
-		if (ata_disk(d->disk)) {
-			if (!read_ata(d))
-				return false;
-			continue;
-		}
-		if (!nvme_disk(d->disk)) {
-			strcpy(d->smart, !*d->disk || !strcmp(d->disk, "?") ?
-			    "Backing disk unknown" : "SMART unsupported");
-			continue;
-		}
-		if (!find_controller(d))
+	for (size_t i = 0; i < s->ndevices; i++)
+		if (!read_device(s->devices, &s->devices[i]))
 			return false;
-		if (!*d->controller)
-			continue;
-		j = 0;
-		while (j < i && strcmp(s->devices[j].controller, d->controller))
-			j++;
-		if (j < i)
-			strcpy(d->smart, s->devices[j].smart);
-		else if (!read_smart(d->controller, d->smart, sizeof(d->smart)))
-			return false;
-	}
 	return true;
 }
