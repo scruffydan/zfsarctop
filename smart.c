@@ -46,7 +46,7 @@ static bool read_nvme(const char *controller, char *out, size_t size) {
 	}
 	if (timed_out)
 		snprintf(out, size, "%s  SMART probe timed out", controller);
-	else if (!strcmp(temp, "-") && *wear == '-' && *errors == '-')
+	else if (!strcmp(temp, "-") && *wear == '-' && *spare == '-' && *errors == '-')
 		snprintf(out, size, "%s  SMART unavailable (check device and permissions)", controller);
 	else
 		snprintf(out, size, "%s  %s   Wear %s%s   Spare %s%s   Media errors %s",
